@@ -161,6 +161,16 @@ export class Viewer {
     this.dirty = true;
   }
 
+  viewpoint() {
+    // Normalize by the fit distance so this also works after a panel or window resize.
+    return this.camera.position.clone().divideScalar(this.fitDistance);
+  }
+
+  restore(point: THREE.Vector3) {
+    this.camera.position.copy(point).multiplyScalar(this.fitDistance);
+    this.dirty = true;
+  }
+
   preset(latitude: number, longitude: number) {
     this.zoomFactor = 1;
     this.camera.position.copy(vector(surface(latitude, longitude))).multiplyScalar(this.fitDistance);
@@ -172,6 +182,12 @@ export class Viewer {
     this.camera.position.multiplyScalar(factor);
     this.controls.update();
     this.dirty = true;
+  }
+
+  rotate(north: number, east: number) {
+    const { x, y, z } = this.camera.position;
+    const { latitude, longitude } = coordinates([x, y, z]);
+    this.focus(surface(Math.min(89.999, Math.max(-89.999, latitude + north)), longitude + east));
   }
 
   focus(point: Vec) {

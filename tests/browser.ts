@@ -20,9 +20,11 @@ try {
   const read = (id: string) => page.locator('#' + id).innerText();
   const click = (id: string) => page.locator('#' + id).click();
   const choose = (text: string) => page.getByRole('button', { name: text, exact: true }).click();
+  const toolbar = page.getByRole('toolbar', { name: 'Simulation views' });
+  const selectedView = () => toolbar.locator('[aria-pressed=true]').innerText();
   const view = async (value: string) => {
-    await page.selectOption('#sim-view', { value });
-    assert.equal(await page.inputValue('#sim-view'), value);
+    await toolbar.getByRole('button', { name: value, exact: true }).click();
+    assert.equal(await selectedView(), value);
   };
   const slide = async (id: string, value: number) => {
     await page.locator('#' + id).evaluate((element, n) => {
@@ -53,7 +55,7 @@ try {
     await request.fulfill({ json: records, headers: { 'Access-Control-Allow-Origin': '*' } });
   });
   await page.goto(url, { waitUntil: 'networkidle', timeout: 45000 });
-  assert.deepEqual(errors, []);
+  assert.equal(errors.length, 0, errors.join('\n'));
   assert.deepEqual(await page.locator('header nav button').allInnerTexts(), ['Simulation', 'Live']);
   assert.equal(await read('sat-count'), '192');
   assert.match(await read('notation'), /192\/12\/3/);
@@ -67,12 +69,54 @@ try {
     ),
   );
   await page.screenshot({ path: 'test-results/constellation.png' });
+  assert.deepEqual(await toolbar.getByRole('button').allInnerTexts(), [
+    'Overview',
+    'Laser links',
+    'Flight paths',
+    'Packet route',
+  ]);
+  assert.equal(await toolbar.getAttribute('aria-orientation'), 'vertical');
+  await page.locator('#sky').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await read('time'), '00:00:00');
+  assert.equal(await read('camera'), 'Free orbit');
+  await page.keyboard.press('=');
+  await page.keyboard.press('Home');
+  assert.equal(await read('camera'), 'Perspective');
+  await click('collapse');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.locator(':focus').innerText(), 'Overview');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.locator(':focus').innerText(), 'Laser links');
+  assert.equal(await selectedView(), 'Overview');
+  await page.keyboard.press('Enter');
+  assert.equal(await selectedView(), 'Laser links');
+  assert.equal(await page.getAttribute('#expand', 'aria-expanded'), 'false');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await read('time'), '00:00:00');
+  await page.keyboard.press('End');
+  assert.equal(await page.locator(':focus').innerText(), 'Packet route');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Space');
+  assert.equal(await selectedView(), 'Overview');
+  await page.keyboard.press('h');
+  assert.ok(await page.locator('#panel').isVisible());
   await click('entry');
   await page.fill('#planes', '7');
   await page.fill('#slots', '19');
   await page.fill('#phase', '7');
   await page.fill('#altitude', '567.89');
   await page.fill('#inclination', '72.125');
+  await view('Flight paths');
+  await click('configure');
+  assert.equal(await page.inputValue('#altitude'), '567.89');
+  assert.ok(await page.locator('#draft').isVisible());
+  await page.keyboard.press('Escape');
+  assert.equal(await read('panel-title'), 'Flight paths');
+  assert.equal(await page.locator(':focus').getAttribute('id'), 'configure');
+  await view('Overview');
+  assert.equal(await page.inputValue('#planes'), '7');
+  assert.equal(await read('sat-count'), '192');
   await choose('Apply constellation');
   assert.match(await page.locator('#shell-form .invalid').innerText(), /Phasing/);
   assert.equal(await read('sat-count'), '192');
@@ -102,6 +146,11 @@ try {
   await click('fit');
   await click('camera');
   await choose('North Pole');
+  await view('Flight paths');
+  assert.equal(await read('camera'), 'North Pole');
+  await view('Packet route');
+  await view('Overview');
+  assert.equal(await read('camera'), 'North Pole');
   await click('fit');
   await view('Laser links');
   assert.equal(await read('active'), '384');
@@ -124,6 +173,14 @@ try {
   await page.locator('[data-hop]').nth(2).click();
   assert.match(await read('trip'), /Hop 3/);
   await page.screenshot({ path: 'test-results/route.png' });
+  const hopTime = await read('time');
+  assert.equal(await page.getAttribute('#forward', 'aria-label'), 'Next hop');
+  await view('Laser links');
+  assert.equal(await page.getAttribute('#forward', 'aria-label'), 'Next second');
+  await choose('1 plane');
+  await view('Packet route');
+  assert.equal(await read('time'), hopTime);
+  assert.match(await read('trip'), /Hop 3/);
   await page.selectOption('#speed', '4');
   await click('play');
   await page.waitForFunction(() =>
@@ -144,7 +201,7 @@ try {
   await click('closer');
   await click('farther');
   await page.screenshot({ path: 'test-results/flight.png' });
-  await view('Constellation');
+  await view('Overview');
   await page.selectOption('#preset', 'Classroom Delta');
   await view('Laser links');
   await click('timing');
@@ -161,7 +218,7 @@ try {
   await click('forward');
   assert.match(await read('handover'), /Connected/);
   await page.selectOption('#mesh', 'Adaptive peers');
-  await view('Constellation');
+  await view('Overview');
   await page.selectOption('#preset', 'Thesis Delta');
   await view('Packet route');
   assert.equal(await page.inputValue('#algorithm'), 'Trace');
@@ -265,9 +322,9 @@ try {
   await choose('Live');
   await page.waitForSelector('#live-age');
   assert.equal(await read('sat-count'), '6');
-  assert.ok(await page.locator('#sim-view').isHidden());
+  assert.ok(await toolbar.isHidden());
   await choose('Simulation');
-  assert.equal(await page.inputValue('#sim-view'), 'Packet route');
+  assert.equal(await selectedView(), 'Packet route');
   assert.match(await read('trip'), /Packet dropped/);
   assert.equal(await page.inputValue('#seek'), '1');
   await view('Laser links');
@@ -277,8 +334,9 @@ try {
   await click('entry');
   await page.fill('#altitude', '548.25');
   await choose('Apply constellation');
-  assert.equal(await page.inputValue('#sim-view'), 'Flight paths');
-  await click('configure');
+  assert.equal(await selectedView(), 'Flight paths');
+  assert.ok(await page.locator('#showTrack').isVisible());
+  assert.equal(await read('configure'), 'Edit shell');
   await view('Packet route');
   assert.match(await read('controls'), /548.25 km/);
   assert.equal(await page.inputValue('#algorithm'), 'Trace');
@@ -327,7 +385,13 @@ try {
   await click('collapse');
   assert.equal(await read('sat-count'), '66');
   await page.screenshot({ path: 'test-results/phone.png' });
+  assert.equal(await toolbar.getAttribute('aria-orientation'), 'horizontal');
+  await view('Laser links');
+  assert.ok(await page.locator('#panel').isHidden());
+  await view('Flight paths');
+  assert.equal(await read('sat-count'), '66');
   await click('expand');
+  await page.screenshot({ path: 'test-results/phone-sheet.png' });
   await view('Packet route');
   assert.ok(await page.locator('#trip').isVisible());
   await page.selectOption('#algorithm', 'Trace');
@@ -344,14 +408,54 @@ try {
   ]) {
     await page.setViewportSize(size);
     await page.waitForTimeout(100);
-    for (const id of ['play', 'camera', 'layers', 'find']) {
+    for (const id of ['play', 'camera', 'layers', 'find', 'views', 'scope']) {
       const box = await page.locator('#' + id).boundingBox();
       assert.ok(
         box && box.x >= 0 && box.x + box.width <= size.width && box.y + box.height <= size.height,
         id + ' off screen',
       );
     }
+    await view('Laser links');
+    if (await page.locator('#expand').isVisible()) await click('expand');
+    const panel = await page.locator('#panel').boundingBox();
+    const tools = await toolbar.boundingBox();
+    const globe = await page.locator('#viewport').boundingBox();
+    assert.ok(panel && tools && globe);
+    assert.ok(panel.x >= tools.x + tools.width || panel.y >= tools.y + tools.height);
+    assert.ok(panel.x + panel.width <= globe.x || panel.y >= globe.y + globe.height);
+    assert.ok(await page.locator('#panel').evaluate((node) => node.scrollWidth <= node.clientWidth));
+    if (await page.locator('#transport').isVisible()) {
+      const playback = await page.locator('#transport').boundingBox();
+      assert.ok(playback && playback.y >= panel.y + panel.height);
+    }
+    await click('collapse');
   }
+  const touch = await browser.newPage({
+    viewport: { width: 360, height: 720 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  touch.on('pageerror', (error) => errors.push(error.message));
+  await touch.goto(url, { waitUntil: 'networkidle', timeout: 45000 });
+  const touchTools = touch.getByRole('toolbar', { name: 'Simulation views' });
+  await touchTools.getByRole('button', { name: 'Flight paths' }).tap();
+  assert.ok(await touch.locator('#panel').isHidden());
+  await touch.locator('#expand').tap();
+  await touchTools.getByRole('button', { name: 'Laser links' }).tap();
+  await touch.locator('#configure').tap();
+  await touch.getByRole('button', { name: 'Back to Laser links' }).tap();
+  await touch.locator('#collapse').tap();
+  await touch.setViewportSize({ width: 568, height: 320 });
+  await touchTools.getByRole('button', { name: 'Overview' }).tap();
+  assert.equal(await touchTools.getAttribute('aria-orientation'), 'vertical');
+  const preview = await touch.locator('#viewport').boundingBox();
+  assert.ok(preview && preview.width > 100 && preview.height > 100);
+  await touch.locator('#expand').tap();
+  await touch.locator('#entry').tap();
+  await touch.fill('#planes', '7');
+  await touch.locator('#discard').tap();
+  assert.equal(await touch.inputValue('#planes'), '12');
+  await touch.close();
   await page.goto(url + '#thesis/santiago');
   await page.waitForSelector('#samples');
   assert.match(await page.locator('[data-run="2"]').innerText(), /38\/48 delivered/);

@@ -174,3 +174,40 @@ test('orbital time freezes during packet playback, then resumes from the snapsho
   lab.tick(1);
   assert.equal(lab.time, lab.rate);
 });
+
+test('inspection preserves a pause until departure, geometry or link settings change', () => {
+  const lab = new Lab();
+  lab.setMode('Packet route');
+  lab.follow = false;
+  const snapshot = lab.frame();
+  lab.packetProgress = 0.4;
+  lab.setMode('Flight paths');
+  lab.selected = 45;
+  lab.scope = '1 plane';
+  lab.setMode('Laser links');
+  lab.setMode('Packet route');
+  assert.equal(lab.frame(), snapshot);
+  assert.equal(lab.packetProgress, 0.4);
+  assert.equal(lab.follow, false);
+  lab.setPathOnly(true);
+  assert.equal(lab.packetProgress, 0.4);
+  assert.ok(lab.frame().visible.filter(Boolean).length < lab.shell.slots);
+  lab.setMode('Laser links');
+  lab.settings.cross = false;
+  lab.setMode('Packet route');
+  assert.equal(lab.packetProgress, 0);
+  assert.equal(
+    lab.frame().network.some((edge) => edge.cross),
+    false,
+  );
+  lab.packetProgress = 0.2;
+  lab.setMode('Constellation');
+  lab.time += 60;
+  lab.setMode('Packet route');
+  assert.equal(lab.packetProgress, 0);
+  lab.packetProgress = 0.3;
+  lab.setMode('Flight paths');
+  lab.updateShell({ altitude: 750 });
+  lab.setMode('Packet route');
+  assert.equal(lab.packetProgress, 0);
+});

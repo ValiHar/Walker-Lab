@@ -77,6 +77,13 @@ export class Lab {
 
   elevation = 10;
   private snapshot?: Frame;
+  private packetFollow = true;
+  private departure?: string;
+
+  // Other views can advance the clock or edit the links while a packet is paused.
+  private departureKey() {
+    return JSON.stringify([this.time, this.settings]);
+  }
 
   get routing() {
     return this.mode === 'Packet route';
@@ -109,12 +116,16 @@ export class Lab {
     const { network, rings, track } = this.layers;
     this.overlays[this.view] = { network, rings, track };
     const wasPacket = this.routing;
+    if (this.replay) {
+      this.packetFollow = this.follow;
+      this.departure = this.departureKey();
+    }
     this.view = mode;
     this.editing = false;
     Object.assign(this.layers, this.overlays[mode]);
-    this.follow = this.replay;
+    this.follow = this.replay && this.packetFollow;
     if (this.routing || wasPacket) this.playing = false;
-    this.invalidate();
+    if (this.replay && this.departure !== this.departureKey()) this.invalidate();
   }
 
   updateShell(change: Partial<Shell>) {
@@ -150,10 +161,17 @@ export class Lab {
     this.overlays = initialOverlays();
     Object.assign(this.layers, this.overlays[this.view]);
     this.rerouting = false;
+    this.packetFollow = true;
     this.follow = this.replay;
   }
 
+  setPathOnly(value: boolean) {
+    this.pathOnly = value;
+    this.snapshot = undefined;
+  }
+
   invalidate() {
+    this.departure = undefined;
     this.snapshot = undefined;
     this.packetProgress = 0;
     if (this.routing) this.playing = false;

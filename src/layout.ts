@@ -2,7 +2,7 @@ import { icon, type Icon } from './icons.ts';
 import { algorithms } from './routing.ts';
 import { meshes, stations } from './network.ts';
 import { pad, presets, satelliteName, spacing, stagger, total } from './orbit.ts';
-import { views, type Lab } from './state.ts';
+import { views, type Lab, type Mode } from './state.ts';
 
 export const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
   document.querySelector<T>(selector)!;
@@ -28,7 +28,30 @@ const range = (key: string, label: string, n: number, min: number, max: number, 
   <input type="range" class="slider" id="${key}" min="${min}" max="${max}" step="${step}" value="${n}" data-unit="${unit}" ${max === min ? 'disabled' : ''}></label>`;
 export const field = (id: string, label: string, value: number) =>
   `<label>${label}<input type="number" step="any" id="${id}" name="${id}" required value="${value}"></label>`;
-export const panelLabels = ['Overview', 'Laser links', 'Flight paths', 'Packet route', 'Live catalogue'];
+const viewTools: Record<Mode, { icon: Icon; label: string; hint: string }> = {
+  Constellation: { icon: 'globe', label: 'Overview', hint: 'Build a Walker constellation' },
+  'Laser links': { icon: 'links', label: 'Laser links', hint: 'Inspect the network and handovers' },
+  'Flight paths': { icon: 'orbit', label: 'Flight paths', hint: 'Trace an orbit and its ground track' },
+  'Packet route': { icon: 'route', label: 'Packet route', hint: 'Compare routes and follow a packet' },
+  Live: { icon: 'satellite', label: 'Live catalogue', hint: 'Explore a public catalogue' },
+};
+
+function viewToolbar() {
+  return views
+    .filter((view) => view !== 'Live')
+    .map((view, index) => {
+      const { icon: image, label, hint } = viewTools[view];
+      return `<button type="button" data-view="${index}" aria-keyshortcuts="${index + 1}" title="${hint} (${index + 1})">${icon(image, 22)}${label}</button>`;
+    })
+    .join('');
+}
+
+export function panelHeading(lab: Lab) {
+  const { label, icon: image } = viewTools[lab.mode];
+  if (!lab.observing && lab.editing)
+    return `<button id="configure">${icon('arrow', 17)}Back to ${label}</button>`;
+  return `${icon(image, 20)}${label}`;
+}
 
 export function shellHTML() {
   return `
@@ -43,25 +66,21 @@ export function shellHTML() {
     ${button('fullscreen', 'full', 'Full screen')}</div>
   </header>
   <main>
-    <canvas id="sky" aria-label="3D Earth and satellite constellation. Drag to rotate and scroll to zoom. Select a satellite by clicking it or use Find satellite."></canvas>
-    <div id="viewport"></div>
+    <canvas id="sky" tabindex="0" aria-label="3D Earth and satellite constellation. Drag or use arrow keys to rotate. Scroll or press plus and minus to zoom. Home resets the camera. Select a satellite by clicking it or use Find satellite."></canvas>
+    <div id="viewport" aria-hidden="true"></div>
     <div id="leader" hidden><div><b></b><small></small></div></div><div id="hover" hidden></div>
     <div id="shade"></div>
-    <aside id="panel" class="glass" aria-label="Simulation controls">
+    <div id="views" class="glass" role="toolbar" aria-label="Simulation views" aria-orientation="vertical">
+      ${viewToolbar()}
+    </div>
+    <button id="expand" class="pill glass" aria-label="Show controls" aria-controls="panel" aria-keyshortcuts="h" title="Show controls (H)">${icon('controls')}<span>Controls</span></button>
+    <aside id="panel" class="glass" aria-labelledby="panel-title">
       <div class="panel-top">
-        <span id="panel-title"></span>
-        <label id="view-choice"><span>View</span>
-          <span class="select"><select aria-label="Simulation view" id="sim-view">
-            ${views
-              .slice(0, 4)
-              .map((view, i) => `<option value="${view}">${panelLabels[i]}</option>`)
-              .join('')}
-          </select>${icon('down', 15)}</span>
-        </label>${button('collapse', 'left', 'Hide controls', 16)}
+        <h2 id="panel-title"></h2>
+        <button id="collapse" class="icon" title="Hide controls (H)" aria-label="Hide controls" aria-controls="panel">${icon('left', 20)}${icon('x', 20)}</button>
       </div>
       <div id="controls"></div>
     </aside>
-    <button id="expand" class="pill glass" aria-label="Show controls">${icon('controls')}<span>Overview</span></button>
     <div id="scope"></div>
     <div id="readout"><span>${icon('satellite')}<b id="sat-count"></b> satellites</span><i></i><span>${icon('clock', 16)}<b id="period"></b> orbit</span></div>
     <div id="toolbox">
@@ -81,7 +100,7 @@ export function shellHTML() {
       <div class="speed"><select id="speed" aria-label="Playback speed"></select>${icon('down', 13)}</div>
       ${button('reset', 'reset', 'Rewind', 20)}
     </div>
-    <button id="camera" class="pill glass">${icon('cube')}<span>Perspective</span>${icon('down', 15)}</button>
+    <button id="camera" class="pill glass" title="Camera presets" aria-controls="popup" aria-expanded="false">${icon('cube')}<span>Perspective</span>${icon('down', 15)}</button>
     <div id="popup" class="glass" hidden></div>
   </main>
   <dialog id="dialog"></dialog>
@@ -140,6 +159,7 @@ function shellControls(lab: Lab) {
           ${field('planes', 'Orbital planes', s.planes)}
           ${field('slots', 'Satellites per plane', s.slots)}
           ${field('phase', 'Phasing factor F', s.phase)}
+          <div class="section-title" id="draft" hidden>Unapplied changes<button id="discard" type="button">Discard</button></div>
           <p>Up to 8,192 satellites. F must be smaller than the plane count.</p>
           <p class="invalid" role="alert"></p>
           <button type="submit" class="primary">Apply constellation</button>
@@ -163,19 +183,20 @@ function shellControls(lab: Lab) {
 
 export function controlsHTML(lab: Lab) {
   if (lab.observing) return '';
-  const editing = lab.view === 'Constellation' || lab.editing;
+  if (lab.view === 'Constellation' || lab.editing) {
+    return `<section class="configuration">
+      <div class="section-title">Constellation<button type="button" id="entry">${lab.numbers ? 'Sliders' : 'Enter values'}</button></div>
+      ${shellControls(lab)}
+    </section>`;
+  }
   const name =
     Object.entries(presets).find(([, preset]) => JSON.stringify(lab.shell) === JSON.stringify(preset))?.[0] ??
     'Custom ' + lab.shell.family;
   return (
-    `<section class="configuration">
-    <div class="section-title">
-      ${editing ? 'Constellation' : `<span><b>${name}</b> · ${number(lab.shell.altitude)} km</span>`}
-      ${editing ? `<button type="button" id="entry">${lab.numbers ? 'Sliders' : 'Enter values'}</button>` : ''}
-      ${lab.view !== 'Constellation' ? `<button id="configure" aria-expanded="${editing}">${editing ? 'Done' : 'Edit shell'} ${icon(editing ? 'check' : 'controls', 13)}</button>` : ''}
-    </div>
-    ${editing ? shellControls(lab) : ''}
-    </section>` + viewControls(lab)
+    `<div class="section-title shell-summary">
+      <span><b>${name}</b>${number(lab.shell.altitude)} km</span>
+      <button id="configure">${icon('controls', 14)}Edit shell</button>
+    </div>` + viewControls(lab)
   );
 }
 
@@ -269,7 +290,7 @@ export function aboutHTML() {
 }
 export function helpHTML() {
   return `<h2>Explore Walker Lab</h2>
-  <p>In Simulation, use View to inspect the same constellation from different angles. Edit shell changes its geometry in any view. Live opens a separate catalogue and pauses the simulation.</p>
+  <p>Choose Overview, Laser links, Flight paths or Packet route in the toolbar. All four views share one constellation. Open Controls to adjust the current view. Edit shell changes the constellation from any other view. Live pauses the simulation and opens a separate catalogue.</p>
   <p>Drag Earth to rotate. Scroll or pinch to zoom. Select a satellite to highlight its plane. Use the plane selector to isolate a slice of the shell.</p>
   <h3>Try a short experiment</h3>
   <ol><li>Compare Walker Delta and Walker Star with the same parameters. Look down from the North Pole.</li>
@@ -278,6 +299,7 @@ export function helpHTML() {
   <li>Load Adaptive Delta and choose Next handover in Laser links. Or try a fifth laser with Classroom Delta. Step one second at a time through the release and acquisition.</li>
   <li>Load Thesis Delta. In Packet route choose Compare, run Trace and inspect each relay. Use Configure GCR to edit each target, change how neighbours are ranked or test a downlink outage. Select Moving mesh to recalculate as the network moves.</li><li>Open Live and choose a public catalogue. Inspect an inferred shell, isolate a plane or draft a Walker model.</li></ol>
   <h3>Keyboard shortcuts</h3>
+  <p>Tab to the view toolbar, use the arrows to move and press Enter to choose. Escape closes the current menu, editor or panel. With the globe focused, use the arrow keys to rotate, + and − to zoom, and Home to reset the camera.</p>
   ${stat('Play or pause', 'Space') + stat('Find satellite', '/') + stat('Step backward or forward', '←  →') + stat('Reset camera', 'R') + stat('Toggle controls', 'H') + stat('Simulation views', '1 – 4') + stat('Live catalogue', '5')}
   `;
 }

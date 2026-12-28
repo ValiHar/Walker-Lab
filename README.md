@@ -8,7 +8,9 @@ Build a Walker constellation in 3D, watch laser links switch between satellites 
 
 ## Simulation
 
-Start in **Overview**. The **View** menu changes what you see while keeping the same constellation, clock, laser settings and routing policy. Use **Edit shell** to change the geometry from another view. Loading a preset resets the scenario.
+Start in **Overview**. Use the toolbar on the left (at the top on phones) to switch views. The constellation, clock, laser settings and routing policy stay with you. You can hide the controls and keep switching views.
+
+Choose **Controls** to reopen the panel. **Edit shell** lets you change the constellation from any other view. Sliders take effect immediately. With **Enter values**, you can leave a draft, check another view and return to **Apply constellation** or **Discard**. Loading a preset resets the scenario.
 
 | View             | Try it                                                                                                                                                                                                                                    |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -17,22 +19,25 @@ Start in **Overview**. The **View** menu changes what you see while keeping the 
 | **Flight paths** | Find `P03 S06` in Classroom Delta. Enable **Follow satellite** and set **Orbits ahead** to 2. Watch how Earth’s rotation shifts the yellow ground track west on the second pass.                                                          |
 | **Packet route** | [Open the thesis scenario](https://valihar.github.io/Walker-Lab/#thesis) and choose **Compare**. Pick a route, then use **Inspect all hops** to jump to a relay and see why it chose its next neighbour.                                  |
 
-In **Packet route**, **Moving mesh** recalculates routes as satellites move. **Packet** freezes the network at departure for hop-by-hop replay. Filtering planes or selecting **Route only** leaves the routing graph intact.
+In **Packet route**, **Moving mesh** recalculates routes as satellites move. **Packet** freezes the network at departure for hop-by-hop replay. Filtering planes or selecting **Route only** leaves the routing graph intact. Pause at a hop, inspect **Laser links** and return to **Packet route** to resume. Changing the departure time, constellation or network starts a new route.
 
 <details>
 <summary>Controls and keyboard shortcuts</summary>
 
-Drag to rotate, scroll or pinch to zoom, and select a satellite to highlight its plane. Use **Visible layers** to combine overlays. On small screens, open the controls in the upper left to find **View**.
+Drag to rotate, scroll or pinch to zoom, and select a satellite to highlight its plane. Use **Visible layers** to combine overlays. On phones the panel opens below a globe preview. Tap the globe or the close button to return to the full view.
 
-| Key                   | Action                                               |
-| --------------------- | ---------------------------------------------------- |
-| `1` / `2` / `3` / `4` | Overview / Laser links / Flight paths / Packet route |
-| `5`                   | Open Live                                            |
-| `Space`               | Play or pause                                        |
-| `←` / `→`             | Step the clock or move one packet hop                |
-| `/`                   | Find a satellite                                     |
-| `R`                   | Reset the camera                                     |
-| `H`                   | Show or hide controls                                |
+Tab to the selected view and use the arrow keys to move between tools. Press Enter or Space to select one. When the globe has focus, use the arrows to rotate, hold Shift for larger steps, press `+` or `-` to zoom, or press Home to reset the camera.
+
+| Key                   | Action                                                  |
+| --------------------- | ------------------------------------------------------- |
+| `1` / `2` / `3` / `4` | Overview / Laser links / Flight paths / Packet route    |
+| `5`                   | Open Live                                               |
+| `Space`               | Play or pause                                           |
+| `←` / `→`             | Step time or move one hop outside the globe and toolbar |
+| `Esc`                 | Close the current dialog, menu, editor or panel         |
+| `/`                   | Find a satellite                                        |
+| `R`                   | Reset the camera                                        |
+| `H`                   | Show or hide controls                                   |
 
 </details>
 

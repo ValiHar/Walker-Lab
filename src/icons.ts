@@ -34,6 +34,12 @@ const icons = {
   ...source,
   controls:
     '<path d="M3 6h5m4 0h9M3 12h10m4 0h4M3 18h3m4 0h11"/><circle cx="10" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>',
+  globe:
+    '<circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M2.5 12h19M4.6 6.2q7.4 3.2 14.8 0M4.6 17.8q7.4-3.2 14.8 0"/>',
+  links:
+    '<circle cx="5" cy="16.5" r="2.6"/><circle cx="11" cy="5" r="2.6"/><circle cx="19" cy="14" r="2.6"/><path d="m6.2 14.2 3.6-6.9m3-0.3 4.4 5m-.8 2.5-8.8 1.6"/>',
+  route:
+    '<circle cx="5" cy="18.5" r="2.4"/><path d="M7.5 18.5H18a3.3 3.3 0 0 0 0-6.6H6a3.3 3.3 0 0 1 0-6.6h14m-3.2-3.1L20 5.3l-3.2 3.1"/>',
   orbit:
     '<circle cx="12" cy="12" r="4"/><ellipse cx="12" cy="12" rx="12" ry="5.6" transform="rotate(-38 12 12)"/><circle cx="17.5" cy="4.3" r="1.8" fill="currentColor"/>',
   satellite:

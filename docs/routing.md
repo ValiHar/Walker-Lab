@@ -6,7 +6,7 @@ Walker Lab uses a single moving Walker shell. At each departure, every router se
 
 ## Reproduce a dropped packet
 
-1. Open the Santiago experiment above. Alternatively, start with **Thesis Delta**, select **Packet route** in the View menu, change the destination to Santiago at time zero and open **Compare → Compare GCR over one orbit**.
+1. Open the Santiago experiment above. Alternatively, start with **Thesis Delta**, select **Packet route** on the toolbar, change the destination to Santiago at time zero and open **Compare → Compare GCR over one orbit**.
 2. Select **Next failure**. At the eighth departure (about 833.83 s), select **Thesis example · 80%**. The first seven departures succeeded. Use **Inspect all hops** to see where the packet moved away from its active target.
 3. At the same departure, open **Compare** and choose **Uniform · 150%**. The packet can now clear larger transit areas. Check the number of instructions that individual satellites clear.
 4. To change only the radius in your own configuration, use **Configure GCR**. Selecting a named preset resets GCR to ten targets, exact egress, quadrant access, equal status and a 64-ISL limit. It preserves the mesh, downlink setting, stations and departure.
