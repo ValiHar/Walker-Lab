@@ -8,7 +8,7 @@ Build a Walker constellation in 3D, watch laser links switch between satellites 
 
 ## Simulation
 
-Start in **Overview**. Use the toolbar on the left (at the top on phones) to switch views. The constellation, clock, laser settings and routing policy stay with you. You can hide the controls and keep switching views.
+Start in **Overview**. Switch views with the toolbar at the bottom left. On narrow phones, the toolbar spans the bottom edge below playback. The constellation, clock, laser settings and routing policy stay with you. You can hide the controls and keep switching views.
 
 Choose **Controls** to reopen the panel. **Edit shell** lets you change the constellation from any other view. Sliders take effect immediately. With **Enter values**, you can leave a draft, check another view and return to **Apply constellation** or **Discard**. Loading a preset resets the scenario.
 
@@ -24,7 +24,7 @@ In **Packet route**, **Moving mesh** recalculates routes as satellites move. **P
 <details>
 <summary>Controls and keyboard shortcuts</summary>
 
-Drag to rotate, scroll or pinch to zoom, and select a satellite to highlight its plane. Use **Visible layers** to combine overlays. On phones the panel opens below a globe preview. Tap the globe or the close button to return to the full view.
+Drag to rotate, scroll or pinch to zoom, and select a satellite to highlight its plane. Use **Visible layers** to combine overlays. On phones the panel opens between the globe preview and the view toolbar. Tap the globe or the close button to return to the full view.
 
 Tab to the selected view and use the arrow keys to move between tools. Press Enter or Space to select one. When the globe has focus, use the arrows to rotate, hold Shift for larger steps, press `+` or `-` to zoom, or press Home to reset the camera.
 

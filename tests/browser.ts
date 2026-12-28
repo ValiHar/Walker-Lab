@@ -22,6 +22,32 @@ try {
   const choose = (text: string) => page.getByRole('button', { name: text, exact: true }).click();
   const toolbar = page.getByRole('toolbar', { name: 'Simulation views' });
   const selectedView = () => toolbar.locator('[aria-pressed=true]').innerText();
+  const checkToolbar = async () => {
+    assert.equal(await toolbar.getAttribute('aria-orientation'), 'horizontal');
+    const tools = await toolbar.boundingBox();
+    const screen = await page.locator('main').boundingBox();
+    assert.ok(tools && screen);
+    assert.ok(tools.x >= screen.x && tools.x - screen.x <= 44, 'Toolbar should hug the left edge');
+    const bottom = screen.y + screen.height - tools.y - tools.height;
+    assert.ok(bottom >= 0 && bottom <= 44, 'Toolbar should hug the bottom edge');
+    const buttons = await toolbar.locator('button').all();
+    let right = tools.x;
+    for (const button of buttons) {
+      const box = await button.boundingBox();
+      assert.ok(box && box.x >= right && box.x + box.width <= tools.x + tools.width);
+      assert.ok(box.y <= tools.y + 8 && box.height >= 44, 'Each view should be a full-height target');
+      right = box.x + box.width;
+    }
+    for (const id of ['panel', 'transport', 'camera', 'about', 'popup']) {
+      const control = page.locator('#' + id);
+      if (!(await control.isVisible())) continue;
+      const box = await control.boundingBox();
+      assert.ok(
+        box && (box.x >= tools.x + tools.width || box.y + box.height <= tools.y),
+        id + ' overlaps the view toolbar',
+      );
+    }
+  };
   const view = async (value: string) => {
     await toolbar.getByRole('button', { name: value, exact: true }).click();
     assert.equal(await selectedView(), value);
@@ -75,7 +101,7 @@ try {
     'Flight paths',
     'Packet route',
   ]);
-  assert.equal(await toolbar.getAttribute('aria-orientation'), 'vertical');
+  await checkToolbar();
   await page.locator('#sky').focus();
   await page.keyboard.press('ArrowRight');
   assert.equal(await read('time'), '00:00:00');
@@ -86,7 +112,7 @@ try {
   await click('collapse');
   await page.keyboard.press('Shift+Tab');
   assert.equal(await page.locator(':focus').innerText(), 'Overview');
-  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowRight');
   assert.equal(await page.locator(':focus').innerText(), 'Laser links');
   assert.equal(await selectedView(), 'Overview');
   await page.keyboard.press('Enter');
@@ -385,7 +411,7 @@ try {
   await click('collapse');
   assert.equal(await read('sat-count'), '66');
   await page.screenshot({ path: 'test-results/phone.png' });
-  assert.equal(await toolbar.getAttribute('aria-orientation'), 'horizontal');
+  await checkToolbar();
   await view('Laser links');
   assert.ok(await page.locator('#panel').isHidden());
   await view('Flight paths');
@@ -403,6 +429,9 @@ try {
   await click('collapse');
   for (const size of [
     { width: 360, height: 720 },
+    { width: 568, height: 320 },
+    { width: 667, height: 375 },
+    { width: 768, height: 1024 },
     { width: 820, height: 390 },
     { width: 1024, height: 690 },
   ]) {
@@ -415,13 +444,15 @@ try {
         id + ' off screen',
       );
     }
+    await click('camera');
+    await checkToolbar();
+    await page.keyboard.press('Escape');
     await view('Laser links');
     if (await page.locator('#expand').isVisible()) await click('expand');
+    await checkToolbar();
     const panel = await page.locator('#panel').boundingBox();
-    const tools = await toolbar.boundingBox();
     const globe = await page.locator('#viewport').boundingBox();
-    assert.ok(panel && tools && globe);
-    assert.ok(panel.x >= tools.x + tools.width || panel.y >= tools.y + tools.height);
+    assert.ok(panel && globe);
     assert.ok(panel.x + panel.width <= globe.x || panel.y >= globe.y + globe.height);
     assert.ok(await page.locator('#panel').evaluate((node) => node.scrollWidth <= node.clientWidth));
     if (await page.locator('#transport').isVisible()) {
@@ -447,7 +478,7 @@ try {
   await touch.locator('#collapse').tap();
   await touch.setViewportSize({ width: 568, height: 320 });
   await touchTools.getByRole('button', { name: 'Overview' }).tap();
-  assert.equal(await touchTools.getAttribute('aria-orientation'), 'vertical');
+  assert.equal(await touchTools.getAttribute('aria-orientation'), 'horizontal');
   const preview = await touch.locator('#viewport').boundingBox();
   assert.ok(preview && preview.width > 100 && preview.height > 100);
   await touch.locator('#expand').tap();

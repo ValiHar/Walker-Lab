@@ -70,7 +70,7 @@ export function shellHTML() {
     <div id="viewport" aria-hidden="true"></div>
     <div id="leader" hidden><div><b></b><small></small></div></div><div id="hover" hidden></div>
     <div id="shade"></div>
-    <div id="views" class="glass" role="toolbar" aria-label="Simulation views" aria-orientation="vertical">
+    <div id="views" class="glass" role="toolbar" aria-label="Simulation views" aria-orientation="horizontal">
       ${viewToolbar()}
     </div>
     <button id="expand" class="pill glass" aria-label="Show controls" aria-controls="panel" aria-keyshortcuts="h" title="Show controls (H)">${icon('controls')}<span>Controls</span></button>
@@ -88,7 +88,6 @@ export function shellHTML() {
       <div class="tools glass">${button('labels', 'tag', 'Toggle labels') + button('layers', 'layers', 'Visible layers')}</div>
     </div>
     <div id="legend"></div><button id="notice" class="pill" hidden>No route · Show options</button>
-    <button id="about">${icon('info', 17)}About the model</button>
     <div id="live-dock" class="glass" hidden></div><div id="transport" class="glass">
       ${button('play', 'play', 'Play', 21)}
       <div id="timeline">
@@ -100,7 +99,10 @@ export function shellHTML() {
       <div class="speed"><select id="speed" aria-label="Playback speed"></select>${icon('down', 13)}</div>
       ${button('reset', 'reset', 'Rewind', 20)}
     </div>
-    <button id="camera" class="pill glass" title="Camera presets" aria-controls="popup" aria-expanded="false">${icon('cube')}<span>Perspective</span>${icon('down', 15)}</button>
+    <div id="camera-tools">
+      <button id="about" title="About the model">${icon('info', 17)}About the model</button>
+      <button id="camera" class="pill glass" title="Camera presets" aria-controls="popup" aria-expanded="false">${icon('cube')}<span>Perspective</span>${icon('down', 15)}</button>
+    </div>
     <div id="popup" class="glass" hidden></div>
   </main>
   <dialog id="dialog"></dialog>
@@ -290,7 +292,7 @@ export function aboutHTML() {
 }
 export function helpHTML() {
   return `<h2>Explore Walker Lab</h2>
-  <p>Choose Overview, Laser links, Flight paths or Packet route in the toolbar. All four views share one constellation. Open Controls to adjust the current view. Edit shell changes the constellation from any other view. Live pauses the simulation and opens a separate catalogue.</p>
+  <p>Choose Overview, Laser links, Flight paths or Packet route in the bottom toolbar. All four views share one constellation. Open Controls to adjust the current view. Edit shell changes the constellation from any other view. Live pauses the simulation and opens a separate catalogue.</p>
   <p>Drag Earth to rotate. Scroll or pinch to zoom. Select a satellite to highlight its plane. Use the plane selector to isolate a slice of the shell.</p>
   <h3>Try a short experiment</h3>
   <ol><li>Compare Walker Delta and Walker Star with the same parameters. Look down from the North Pole.</li>

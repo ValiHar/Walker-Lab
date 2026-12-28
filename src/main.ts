@@ -34,7 +34,6 @@ const main = $('main'),
   popup = $('#popup');
 const canvas = $<HTMLCanvasElement>('#sky');
 const mobile = matchMedia('(max-width: 930px), (max-height: 580px)');
-const phone = matchMedia('(max-width: 479px), (max-width: 610px) and (min-height: 521px)');
 const toolbar = $('#views');
 const tools = [...toolbar.querySelectorAll('button')];
 let shellDraft: Record<string, string> | undefined;
@@ -105,11 +104,6 @@ function showPanel(shown: boolean, moveFocus = false) {
 function tabStop(target: HTMLButtonElement) {
   for (const tool of tools) tool.tabIndex = tool === target ? 0 : -1;
 }
-function orientToolbar() {
-  toolbar.setAttribute('aria-orientation', phone.matches ? 'horizontal' : 'vertical');
-}
-phone.onchange = orientToolbar;
-orientToolbar();
 toolbar.onkeydown = (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   const i = tools.indexOf(event.target as HTMLButtonElement);
