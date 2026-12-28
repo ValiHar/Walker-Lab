@@ -1,5 +1,6 @@
 import { icon, type Icon } from './icons.ts';
-import { stations } from './network.ts';
+import { algorithms } from './routing.ts';
+import { meshes, stations } from './network.ts';
 import { pad, presets, satelliteName, spacing, stagger, total } from './orbit.ts';
 import { views, type Lab } from './state.ts';
 
@@ -25,7 +26,9 @@ const stat = (key: string, value: string, id = '') =>
 const range = (key: string, label: string, n: number, min: number, max: number, step: number, unit = '') => `
   <label class="range" data-hint="${key}"><span>${label}<output id="${key}-out" for="${key}">${number(n)}${unit}</output></span>
   <input type="range" class="slider" id="${key}" min="${min}" max="${max}" step="${step}" value="${n}" data-unit="${unit}" ${max === min ? 'disabled' : ''}></label>`;
-export const panelLabels = ['Parameters', 'Laser links', 'Flight paths', 'Packet route'];
+export const field = (id: string, label: string, value: number) =>
+  `<label>${label}<input type="number" step="any" id="${id}" name="${id}" required value="${value}"></label>`;
+export const panelLabels = ['Parameters', 'Laser links', 'Flight paths', 'Packet route', 'Live catalogue'];
 
 export function shellHTML() {
   return `
@@ -42,7 +45,7 @@ export function shellHTML() {
     <div id="leader" hidden><div><b></b><small></small></div></div><div id="hover" hidden></div>
     <div id="shade"></div>
     <aside id="panel" class="glass" aria-label="Simulation controls">
-      <div class="panel-top"><span id="panel-title"></span>${button('collapse', 'left', 'Hide controls', 16)}</div>
+      <div class="panel-top"><span id="panel-title"></span><button class="link-button" id="entry">Enter values</button>${button('collapse', 'left', 'Hide controls', 16)}</div>
       <div id="controls"></div>
     </aside>
     <button id="expand" class="pill glass" aria-label="Show controls">${icon('controls')}<span>Parameters</span></button>
@@ -54,7 +57,7 @@ export function shellHTML() {
     </div>
     <div id="legend"></div><button id="notice" class="pill" hidden>No route · Show options</button>
     <button id="about">${icon('info', 17)}About the model</button>
-    <div id="transport" class="glass">
+    <div id="live-dock" class="glass" hidden></div><div id="transport" class="glass">
       ${button('play', 'play', 'Play', 21)}
       <div id="timeline">
         <div class="time-head"><b id="time-name"></b><output id="time" for="seek"></output></div>
@@ -99,7 +102,7 @@ export function tip(key: string, lab: Lab) {
     altitude: 'Higher satellites travel more slowly. Each can see a wider area of Earth.',
     planes: `Orbital planes are spaced ${number(spacing(s))}° apart in longitude at the ascending nodes.`,
     slots: `Satellites on each ring are separated by ${number(360 / s.slots)}° along the orbit.`,
-    inclination: `The ground track reaches ${s.inclination}° north and south of the equator.`,
+    inclination: `The ground track reaches ${Math.min(s.inclination, 180 - s.inclination)}° north and south of the equator.`,
     phase: `Each successive plane advances its satellites by ${number(stagger(s))}° along their orbits. F ranges from 0 to ${s.planes - 1}.`,
     family: `${s.family} distributes ascending nodes over ${s.family === 'Delta' ? 360 : 180}°. Neighbouring planes are ${number(spacing(s))}° apart.`,
   };
@@ -109,34 +112,66 @@ export function tip(key: string, lab: Lab) {
 export function controlsHTML(lab: Lab) {
   const s = lab.shell;
   switch (lab.mode) {
+    case 'Live':
+      return '';
     case 'Constellation': {
       const names = Object.keys(presets);
       const chosen = names.find((n) => JSON.stringify(s) === JSON.stringify(presets[n]));
-      return `
-        <div class="preset">${icon('orbit', 18)}${select('preset', 'Constellation preset', chosen ? names : ['Custom', ...names], chosen ?? 'Custom')}</div>
+      const custom = lab.numbers || !chosen;
+      const title = `<div class="preset">${icon('orbit', 18)}${select('preset', 'Constellation preset', [...names, 'Custom'], custom ? 'Custom' : chosen!)}</div>`;
+      const info = `<div class="summary">${stat('Walker notation', symbol(lab), 'notation')}<p id="tip">${tip('family', lab)}</p></div>`;
+      if (lab.numbers)
+        return (
+          title +
+          `
+        <form id="shell-form" class="fields" novalidate>
+          <label>Walker family ${select('family', 'Walker family', ['Delta', 'Star'], s.family)}</label>
+          ${field('altitude', 'Altitude (km)', s.altitude)}
+          ${field('inclination', 'Inclination (°)', s.inclination)}
+          ${field('planes', 'Orbital planes', s.planes)}
+          ${field('slots', 'Satellites per plane', s.slots)}
+          ${field('phase', 'Phasing factor F', s.phase)}
+          <p>Up to 8,192 satellites. F must be smaller than the plane count.</p>
+          <p class="invalid" role="alert"></p>
+          <button type="submit" class="primary">Apply constellation</button>
+        </form>` +
+          info
+        );
+      return (
+        title +
+        `
         ${choices('family', ['Walker Delta', 'Walker Star'], 'Walker ' + s.family)}
         <div class="ranges">
-          ${range('altitude', 'Altitude', s.altitude, 300, s.altitude > 3000 ? 30000 : 3000, 10, ' km')}
-          ${range('inclination', 'Inclination', s.inclination, 0, 90, 0.1, '°')}
-          ${range('planes', 'Orbital planes', s.planes, 1, 72, 1)}
-          ${range('slots', 'Satellites per plane', s.slots, 2, 40, 1)}
+          ${range('altitude', 'Altitude', s.altitude, 100, s.altitude > 3000 ? 50000 : 3000, s.altitude % 10 ? 0.01 : 10, ' km')}
+          ${range('inclination', 'Inclination', s.inclination, 0, s.inclination > 90 ? 180 : 90, 0.01, '°')}
+          ${range('planes', 'Orbital planes', s.planes, 1, Math.min(Math.max(72, s.planes), Math.floor(8192 / s.slots)), 1)}
+          ${range('slots', 'Satellites per plane', s.slots, 1, Math.min(Math.max(40, s.slots), Math.floor(8192 / s.planes)), 1)}
           ${range('phase', 'Phasing factor F', s.phase, 0, s.planes - 1, 1)}
-        </div>
-        <div class="summary">${stat('Walker notation', symbol(lab), 'notation')}<p id="tip">${tip('family', lab)}</p></div>`;
+        </div>` +
+        info
+      );
     }
     case 'Laser links': {
       const cfg = lab.settings;
       return `
-        <p>Each satellite can connect to two neighbours in its plane and one in each adjacent plane. Counts reflect the visible planes.</p>
+        <div class="group"><div class="section-title">Peer assignment<button id="timing">Timing ${icon('right', 13)}</button></div>
+        ${select('mesh', 'Peer assignment', [...meshes], cfg.mesh)}</div>
+        <div class="group">
         ${toggle('along', '<em class="line mint"></em>In-plane', cfg.along)}
         ${toggle('cross', '<em class="line blue"></em>Cross-plane', cfg.cross)}
+        ${toggle('fifth', '<em class="line violet"></em>Fifth laser', cfg.fifth)}
+        </div>
         <div class="ranges">
-        ${range('range', 'Laser range', cfg.range, 500, s.altitude > 3000 || cfg.range > 10000 ? 60000 : 10000, 100, ' km')}
+        ${range('range', 'Laser range', cfg.range, 500, s.altitude > 3000 || cfg.range > 10000 ? 110000 : 10000, 100, ' km')}
         ${range('cutoff', 'Cross-plane cutoff', cfg.cutoff, 0, 90, 1, '°')}
         </div>
-        <div class="summary">${stat('Active links', '0', 'active') + stat('In-plane', '0', 'along-count') + stat('Cross-plane', '0', 'cross-count')}</div>
-        <p>Cross-plane links stop above the cutoff latitude in either hemisphere. Earth blocks links through the globe.${s.family === 'Star' ? ' The Star seam stays open.' : ''}</p>`;
+        <div class="link-stats">${stat('In-plane', '0', 'along-count') + stat('Across', '0', 'cross-count') + stat('Fifth', '0', 'fifth-count') + stat('Total', '0', 'active')}</div>
+        <div class="event-box"><div class="section-title">Handovers <span id="event-time"></span></div>
+          <div id="handover"></div>
+          <button class="primary" id="watch">${cfg.fifth || cfg.mesh === 'Adaptive peers' ? 'Next handover' : 'Try a fifth-laser switch'} ${icon('next', 13)}</button>
+        </div>`;
     }
+
     case 'Flight paths':
       return `
         <div class="selected">${icon('satellite', 21)}<b>${satelliteName(s, lab.selected)}</b><button id="change">Change</button></div>
@@ -154,11 +189,21 @@ export function controlsHTML(lab: Lab) {
         ${button('swap', 'swap', 'Swap stations')}
         <label>To${select('to', 'Receiving station', places, lab.to)}</label>
       </div>
-      ${choices('metric', ['Distance', 'Hops'], lab.metric)}
-      <div class="ranges">${range('elevation', 'Minimum elevation', lab.elevation, 0, 45, 1, '°')}</div>
-      ${toggle('follow', 'Follow packet', lab.follow)}
+      <div class="group">
+        <div class="section-title">Routing algorithm<button id="compare">Compare ${icon('right', 13)}</button></div>
+        <div class="select"><select id="algorithm" aria-label="Routing algorithm">${Object.entries(algorithms)
+          .map(
+            ([id, label]) =>
+              `<option value="${id}" ${lab.algorithm === id ? 'selected' : ''}>${label}</option>`,
+          )
+          .join('')}</select>${icon('down', 15)}</div>
+        <div class="section-title"><span><b id="departure-time">${clock(lab.time)}</b> departure</span><button id="options">Settings ${icon('right', 13)}</button></div>
+      </div>
+      ${range('elevation', 'Minimum elevation', lab.elevation, 0, 60, 1, '°')}
+      ${choices('playback', ['Packet', 'Live routes'], lab.rerouting ? 'Live routes' : 'Packet')}
+      ${lab.replay ? toggle('follow', 'Follow packet', lab.follow) : ''}
       <div class="summary" id="trip"></div>
-      <p class="fineprint">Play to trace one packet in slow motion. Positions freeze at <b>${clock(lab.time)}</b>. Only propagation time is counted.</p>`;
+      <p class="fineprint">${lab.settings.mesh}${lab.settings.fifth ? ' + fifth laser' : ''} · ${lab.replay ? 'Fixed at departure.' : 'Play to recompute as the mesh changes.'} Delay counts propagation only.</p>`;
     }
   }
 }
@@ -169,7 +214,7 @@ export function layerList(lab: Lab) {
     toggle('earth', 'Earth', lab.layers.earth) +
     toggle('grid', 'Latitude grid', lab.layers.grid) +
     toggle('rings', 'Orbital paths', lab.layers.rings) +
-    toggle('network', 'Laser links', lab.layers.network) +
+    (lab.observing ? '' : toggle('network', 'Laser links', lab.layers.network)) +
     (lab.routing ? '' : toggle('track', 'Ground track', lab.layers.track))
   );
 }
@@ -177,13 +222,15 @@ export function layerList(lab: Lab) {
 export function aboutHTML() {
   return `
   <h2>About the model</h2>
-  <p>Walker Lab is a teaching model. The satellites and links are simulated. The lighting stays relative to the camera so the foreground remains visible.</p>
+  <p>Walker Lab is a teaching model. Its configurable Walker shells and lasers are simulated. Lighting stays relative to the camera.</p>
+  <h3>Live catalogue</h3>
+  <p>SGP4 projects public <a href="https://celestrak.org/NORAD/elements/" target="_blank" rel="noopener">CelesTrak</a> elements to UTC once per second. These estimates can drift, especially for stale elements or manoeuvring satellites. Grouping by altitude, inclination and node angle suggests plane populations. Real network links and operational assignments are unknown.</p>
   <h3>Read the Walker notation</h3>
   <p><b>i° : T/P/F</b> gives the inclination, total number of satellites, number of planes and phasing factor. The shift between planes is 360° × F / T. Delta spreads the ascending nodes around a full circle, Star around half a circle.</p>
   <h3>Motion and links</h3>
-  <p>Each satellite follows a circular two-body orbit above a spherical Earth. The globe turns once per sidereal day. Drag, perturbations and collisions are omitted. Laser links pair adjacent slots and match neighbouring planes by average separation. A link needs range and an unobstructed line of sight.</p>
+  <p>Each satellite follows a circular two-body orbit above a spherical Earth. The globe turns once per sidereal day. Drag, perturbations and collisions are omitted. Laser links pair adjacent slots. Across planes, choose fixed offsets, the thesis grid or adaptive peers. The optional fifth laser pairs satellites moving in opposite directions. A released peer appears red and an acquiring peer appears gold. A link needs range and an unobstructed line of sight.</p>
   <h3>What a packet sees</h3>
-  <p>Ground stations connect above the chosen elevation. The shortest route uses distance or hop count on a fixed snapshot. The time shown uses the speed of light in vacuum. Processing and queueing delays are omitted.</p>
+  <p>Ground stations connect above the chosen elevation. Compare Dijkstra, breadth-first search, GCR Greedy, GCR Trace and DisCoRoute on a shared snapshot. Trace follows ordered ground targets. Greedy aims straight for the receiving station. The target ring marks the acceptable nadir area. The time shown uses the speed of light in vacuum. Processing and queueing delays are omitted.</p>
   <p class="credits">Earth imagery from NASA Earth Observatory, Blue Marble July 2004 and Black Marble 2016. <a href="https://github.com/ValiHar/Walker-Lab" target="_blank" rel="noopener">Source and credits ↗</a></p>`;
 }
 export function helpHTML() {
@@ -193,8 +240,9 @@ export function helpHTML() {
   <ol><li>Compare Walker Delta and Walker Star with the same parameters. Look down from the North Pole.</li>
   <li>Enable laser links and shorten their range until the network splits.</li>
   <li>Trace two orbits in Flight paths and look for the westward shift.</li>
-  <li>Restore Classroom Delta. Open Packet route and press play. Use the step controls to pause at each relay.</li></ol>
+  <li>Load Adaptive Delta and choose Next handover in Laser links. Or try a fifth laser with Classroom Delta. Step one second at a time through the release and acquisition.</li>
+  <li>Load Thesis Delta. In Packet route choose Compare, run Trace and inspect each relay. Change the transit radius in Settings and try again. Select Live routes to recalculate as the network moves.</li><li>Open Live and choose a public catalogue. Inspect an inferred shell, isolate a plane or draft a Walker model.</li></ol>
   <h3>Keyboard shortcuts</h3>
-  ${stat('Play or pause', 'Space') + stat('Find satellite', '/') + stat('Step backward or forward', '←  →') + stat('Reset camera', 'R') + stat('Toggle controls', 'H') + stat('Teaching views', '1 – 4')}
+  ${stat('Play or pause', 'Space') + stat('Find satellite', '/') + stat('Step backward or forward', '←  →') + stat('Reset camera', 'R') + stat('Toggle controls', 'H') + stat('Teaching views', '1 – 5')}
   `;
 }

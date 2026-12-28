@@ -1,17 +1,10 @@
 import { constellation, presets, total, type Shell, type Vec } from './orbit.ts';
-import {
-  defaults,
-  links,
-  packetAt,
-  pairs,
-  route,
-  type Link,
-  type Metric,
-  type Route,
-  type Settings,
-} from './network.ts';
+import { defaults, type Link, type Settings } from './network.ts';
+import { route, packetAt, type Route, type Algorithm } from './routing.ts';
+import { defaultPolicy } from './geographic.ts';
+import { Scheduler, type Topology } from './topology.ts';
 
-export const views = ['Constellation', 'Laser links', 'Flight paths', 'Packet route'] as const;
+export const views = ['Constellation', 'Laser links', 'Flight paths', 'Packet route', 'Live'] as const;
 export type Mode = (typeof views)[number];
 export type Scope = 'All planes' | '3 planes' | '1 plane';
 export type Layers = {
@@ -26,6 +19,7 @@ export type Frame = {
   points: Vec[];
   visible: boolean[];
   network: Link[];
+  topology?: Topology;
   route?: Route;
   packet?: ReturnType<typeof packetAt>;
 };
@@ -47,9 +41,19 @@ export class Lab {
   revolutions = 1;
   from = 'Munich';
   to = 'Sydney';
-  metric: Metric = 'Distance';
+  algorithm: Algorithm = 'Distance';
+  policy = { ...defaultPolicy };
+  scheduler = new Scheduler();
+  showCheckpoints = true;
+  numbers = false;
+  rerouting = false;
+  get replay() {
+    return this.routing && !this.rerouting;
+  }
+  get observing() {
+    return this.mode === 'Live';
+  }
   elevation = 10;
-  private candidates = pairs(this.shell);
   private snapshot?: Frame;
 
   get routing() {
@@ -65,7 +69,9 @@ export class Lab {
   setMode(mode: Mode) {
     const wasPacket = this.routing;
     this.mode = mode;
-    this.layers.rings = mode === 'Constellation' || this.flight;
+    this.rerouting = false;
+    if (this.observing) this.playing = false;
+    this.layers.rings = mode === 'Constellation' || this.flight || this.observing;
     this.layers.network = mode === 'Laser links' || this.routing;
     this.layers.track = this.flight;
     this.follow = false;
@@ -82,7 +88,6 @@ export class Lab {
     s.phase = Math.min(s.planes - 1, s.phase);
     if (s.planes < 3 && this.scope === '3 planes') this.scope = 'All planes';
     this.selected = Math.min(plane, s.planes - 1) * s.slots + Math.min(s.slots - 1, slot);
-    this.candidates = pairs(s);
     this.invalidate();
   }
 
@@ -91,12 +96,21 @@ export class Lab {
     this.selected = 2;
     this.playing = false;
     this.updateShell(presets[name]);
+    this.numbers = false;
+    const thesis = name === 'Thesis Delta';
+    this.elevation = thesis ? 25 : 10;
+    this.from = thesis ? 'TUM' : 'Munich';
+    this.to = 'Sydney';
+    this.policy = { ...defaultPolicy, radius: thesis ? 80 : 150 };
+    this.algorithm = thesis ? 'Trace' : 'Distance';
     this.scope = 'All planes';
     this.settings = { ...defaults, range: this.shell.altitude > 10000 ? 45000 : defaults.range };
+    if (thesis) this.settings.mesh = 'Thesis mesh';
+    if (name === 'Adaptive Delta') Object.assign(this.settings, { mesh: 'Adaptive peers', range: 7000 });
     this.layers.rings = this.mode === 'Constellation' || this.flight;
     this.layers.network = this.mode === 'Laser links' || this.routing;
     this.layers.track = this.flight;
-    this.follow = this.routing;
+    this.follow = this.replay;
   }
 
   invalidate() {
@@ -107,7 +121,7 @@ export class Lab {
 
   tick(dt: number) {
     if (!this.playing) return;
-    if (this.routing) {
+    if (this.replay) {
       this.packetProgress = Math.min(1, this.packetProgress + (dt * this.packetRate) / 12);
       if (this.packetProgress >= 1) this.playing = false;
     } else {
@@ -125,22 +139,38 @@ export class Lab {
     return p >= first && p < first + 3;
   }
 
+  plan(f: Frame, algorithm = this.algorithm) {
+    return route(
+      this.shell,
+      f.points,
+      f.network,
+      this.from,
+      this.to,
+      algorithm,
+      this.elevation,
+      this.time,
+      this.policy,
+      this.settings.mesh,
+    );
+  }
+
   frame(): Frame {
-    if (this.routing && this.snapshot) {
+    if (this.replay && this.snapshot) {
       const f = this.snapshot;
       if (f.route?.stops.length) f.packet = packetAt(f.route, this.packetProgress);
       return f;
     }
     const s = this.shell,
       points = constellation(s, this.time);
-    const network =
+    const topology =
       this.layers.network || this.routing || this.mode === 'Laser links'
-        ? links(points, this.candidates, this.settings)
-        : [];
+        ? this.scheduler.at(s, this.settings, this.time, points)
+        : undefined;
+    const network = topology?.network ?? [];
     const visible = Array.from({ length: total(s) }, (_, id) => this.showsPlane(Math.floor(id / s.slots)));
-    const f: Frame = { points, visible, network };
+    const f: Frame = { points, visible, network, topology };
     if (this.routing) {
-      f.route = route(s, points, network, this.from, this.to, this.metric, this.elevation);
+      f.route = this.plan(f);
       if (f.route.stops.length) {
         f.packet = packetAt(f.route, this.packetProgress);
         if (this.pathOnly) {
@@ -148,7 +178,7 @@ export class Lab {
           f.visible = visible.map((_, id) => ids.has(id));
         }
       }
-      this.snapshot = f;
+      if (this.replay) this.snapshot = f;
     }
     return f;
   }

@@ -2,9 +2,14 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Brush, makeEarth, stars, type Ink } from './drawing.ts';
 import { R, TAU, groundTrack, planeAt, satelliteName, scale, surface, total, type Vec } from './orbit.ts';
+import { coordinates, length, mix } from './orbit.ts';
+import { footprint } from './geographic.ts';
 import { stations } from './network.ts';
-import type { Frame, Lab } from './state.ts';
+import type { Body } from './catalog.ts';
+import type { Frame, Lab, Layers } from './state.ts';
 
+const lost: Ink = [1, 0.39, 0.39, 1],
+  violet: Ink = [0.82, 0.59, 1, 0.76];
 const mint: Ink = [0.64, 0.95, 0.87, 1],
   peach: Ink = [1, 0.72, 0.48, 1],
   gold: Ink = [1, 0.83, 0.37, 1];
@@ -27,6 +32,8 @@ export class Viewer {
   private routeLinks = new THREE.Group();
   private tube = new THREE.CylinderGeometry(1, 1, 1, 10);
   private bright = new THREE.MeshBasicMaterial({ color: 0xffb354, depthWrite: false, transparent: true });
+  private released = new THREE.MeshBasicMaterial({ color: 0xff666b, depthWrite: false, transparent: true });
+  private connected = new THREE.MeshBasicMaterial({ color: 0x73ffcf, depthWrite: false, transparent: true });
   private passed = new THREE.MeshBasicMaterial({ color: 0xffebad, depthWrite: false, transparent: true });
   private label = document.querySelector<HTMLElement>('#leader')!;
   private hover = document.querySelector<HTMLElement>('#hover')!;
@@ -195,7 +202,76 @@ export class Viewer {
     this.label.querySelector('small')!.textContent = sub;
   }
 
-  private pathSegment(index: number, a: Vec, b: Vec, done: boolean) {
+  private showHandover(lab: Lab, f: Frame) {
+    const t = f.topology!;
+    const id = lab.selected;
+    const source = f.points[id];
+    let segment = 0;
+    for (const e of t.pending) {
+      if (!f.visible[e.a] || !f.visible[e.b]) continue;
+      this.strokes.line(f.points[e.a], f.points[e.b], faded(gold, 0.6));
+    }
+    for (const change of t.changes) {
+      if (change.id !== id) continue;
+      const { before, after } = change;
+      if (before !== undefined && f.visible[before]) {
+        const dest = f.points[before];
+        for (let i = 0; i < 10; i++) {
+          this.pathSegment(
+            segment++,
+            mix(source, dest, i / 10),
+            mix(source, dest, (i + 0.54) / 10),
+            false,
+            this.released,
+          );
+        }
+        this.markers.pen(dest, lost, 25);
+      }
+      if (after !== undefined && f.visible[after]) {
+        const pair = (e: { a: number; b: number }) =>
+          (e.a === id && e.b === after) || (e.b === id && e.a === after);
+        const live = f.network.some(pair),
+          pending = t.pending.some(pair);
+        if (!live && !pending) continue;
+        this.pathSegment(segment++, source, f.points[after], false, live ? this.connected : this.bright);
+        this.markers.pen(f.points[after], live ? mint : gold, 30);
+      }
+    }
+  }
+
+  private showTargets(lab: Lab, f: Frame) {
+    const path = f.route!,
+      hop = f.packet!.hop;
+    const index = lab.packetProgress === 1 && path.drop ? hop : hop - 1;
+    const active = path.decisions[index]?.target;
+    if (active === undefined) return;
+    const coverage = footprint(lab.shell, lab.elevation);
+    for (const [i, target] of path.checkpoints.entries()) {
+      const center = scale(target.at, 1.002);
+      const color = i === active ? mint : faded(i < active ? gold : sky, 0.73);
+      this.markers.pen(center, color, i === active ? 25 : 14);
+      if (i !== active) continue;
+      const angle = (target.destination ? coverage - target.radius : target.radius) / R;
+      const { latitude, longitude } = coordinates(target.at);
+      const north = surface(latitude + 90, longitude, 1),
+        east = surface(0, longitude + 90, 1);
+      const ring = Array.from({ length: 129 }, (_, k) => {
+        const offset = (TAU * k) / 128;
+        return center.map(
+          (v, j) =>
+            v * Math.cos(angle) +
+            (R + 14) * Math.sin(angle) * (north[j] * Math.cos(offset) + east[j] * Math.sin(offset)),
+        ) as Vec;
+      });
+      this.strokes.stroke(ring, mint);
+      const relay = path.stops[index].at;
+      const sub = scale(relay, (R + 14) / length(relay));
+      this.strokes.line(relay, sub, mint);
+      this.markers.pen(sub, white, 15);
+    }
+  }
+
+  private pathSegment(index: number, a: Vec, b: Vec, done: boolean, paint?: THREE.MeshBasicMaterial) {
     let mesh = this.routeLinks.children[index] as THREE.Mesh;
     if (!mesh) {
       mesh = new THREE.Mesh(this.tube, this.bright);
@@ -203,7 +279,7 @@ export class Viewer {
       this.routeLinks.add(mesh);
     }
     mesh.visible = true;
-    mesh.material = done ? this.passed : this.bright;
+    mesh.material = paint ?? (done ? this.passed : this.bright);
     const start = vector(a),
       end = vector(b);
     const direction = end.clone().sub(start);
@@ -213,26 +289,72 @@ export class Viewer {
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
   }
 
-  draw(lab: Lab, f: Frame) {
-    const { shell: s, layers, selected, plane, time } = lab;
-    const radius = 1 + s.altitude / R;
+  private prepare(radius: number, layers: Layers, target?: Vec, packet = false) {
     this.zoomFactor = this.camera.position.length() / this.fitDistance;
     const tangent = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.available * 0.99;
     this.fitDistance = radius * Math.sqrt(1 + 1 / (tangent * tangent));
     this.controls.minDistance = radius + 0.045;
     this.controls.maxDistance = this.fitDistance * 2.35;
     this.camera.position.setLength(this.fitDistance * this.zoomFactor);
-    if (lab.follow) {
-      const target = lab.routing ? f.packet?.at : f.points[selected];
-      if (target) this.focus(target);
-    }
+    if (target) this.focus(target);
     this.controls.update();
     this.camera.updateMatrixWorld();
     this.globe.visible = layers.earth;
     this.grid.mesh.visible = layers.grid;
     this.hits = [];
     this.label.hidden = true;
-    this.label.classList.toggle('packet', lab.routing);
+    this.label.classList.toggle('packet', packet);
+
+    for (const mesh of this.routeLinks.children) mesh.visible = false;
+  }
+  private finish() {
+    const dpi = this.renderer.getPixelRatio();
+    this.strokes.flush(dpi);
+    this.markers.flush(dpi);
+    this.renderer.render(this.scene, this.camera);
+    this.dirty = false;
+  }
+
+  drawLive(
+    items: Body[],
+    selected: Body | undefined,
+    orbits: Vec[][],
+    ground: Vec[],
+    layers: Layers,
+    follow: boolean,
+  ) {
+    let radius = 1.1;
+    for (const item of items) radius = Math.max(radius, length(item.point) / R);
+    this.prepare(radius, layers, follow ? selected?.point : undefined);
+    const dense = items.length > 1000;
+    for (const path of orbits) this.strokes.stroke(path, faded(mint, orbits.length > 15 ? 0.23 : 0.53));
+    if (ground.length) this.strokes.stroke(ground, gold);
+    for (const [id, b] of items.entries()) {
+      const sel = b === selected;
+      const plane = b.shell === selected?.shell && b.plane === selected.plane;
+      const color = sel ? gold : plane ? peach : b.shell === selected?.shell ? white : faded(sky, 0.77);
+      this.markers.pen(b.point, color, sel ? 23 : plane ? 15 : dense ? 6.6 : 12);
+      const screen = this.projections(b.point, layers.earth);
+      if (screen) this.hits.push({ ...screen, id, name: b.name });
+    }
+    if (layers.labels && selected && items.includes(selected))
+      this.addLabel(
+        selected.point,
+        selected.name,
+        'NORAD ' + selected.id + ' · ' + Math.round(length(selected.point) - R) + ' km',
+        layers.earth,
+      );
+    this.finish();
+  }
+  draw(lab: Lab, f: Frame) {
+    const { shell: s, layers, selected, plane, time } = lab;
+    const radius = 1 + s.altitude / R;
+    this.prepare(
+      radius,
+      layers,
+      lab.follow ? (lab.routing ? f.packet?.at : f.points[selected]) : undefined,
+      lab.replay,
+    );
     const density = total(s) > 600 && lab.scope === 'All planes';
     const track = lab.routing ? undefined : f.points[selected];
     const radiusKm = R + s.altitude;
@@ -256,11 +378,11 @@ export class Viewer {
       this.markers.pen(sub, gold, 19);
     }
     if (layers.network && !(lab.routing && lab.pathOnly && f.packet)) {
-      for (const { a, b, cross } of f.network) {
+      for (const { a, b, cross, crossing } of f.network) {
         if (!f.visible[a] || !f.visible[b]) continue;
         const near = !lab.routing && (a === selected || b === selected);
         const alpha = lab.routing ? (density ? 0.085 : 0.24) : near ? 1 : density ? 0.44 : 0.79;
-        this.strokes.line(f.points[a], f.points[b], faded(cross ? sky : mint, alpha));
+        this.strokes.line(f.points[a], f.points[b], faded(crossing ? violet : cross ? sky : mint, alpha));
       }
     }
 
@@ -276,37 +398,53 @@ export class Viewer {
       if (screen && !lab.routing) this.hits.push({ ...screen, id, name: satelliteName(s, id) });
     });
 
-    for (const mesh of this.routeLinks.children) mesh.visible = false;
+    if (lab.mode === 'Laser links' && layers.network) this.showHandover(lab, f);
     if (lab.routing) {
       for (const city of [lab.from, lab.to]) this.markers.pen(scale(stations[city], 1.002), mint, 34);
       if (f.packet && f.route) {
         const { at, hop, a, b } = f.packet;
+        if (lab.showCheckpoints && lab.replay) this.showTargets(lab, f);
         const stops = f.route.stops;
         for (let i = 1; i < stops.length; i++) {
           this.pathSegment(i - 1, stops[i - 1].at, stops[i].at, i < hop);
-          if (i < stops.length - 1) this.markers.pen(stops[i].at, peach, 21);
+          if (i < stops.length - 1 || f.route.drop) this.markers.pen(stops[i].at, peach, 21);
         }
-        this.markers.pen(scale(at, 1.002), gold, 39);
-        if (layers.labels)
-          this.addLabel(
-            at,
-            lab.packetProgress === 1 ? lab.to : 'Packet · ' + hop + ' / ' + (stops.length - 1),
-            lab.packetProgress === 1 ? 'Delivered' : a.name + ' → ' + b.name,
-            layers.earth,
-          );
+        if (lab.rerouting) {
+          const relay = stops[Math.floor(stops.length / 2)];
+          if (layers.labels)
+            this.addLabel(
+              relay.at,
+              f.route.drop ? 'Dropped' : stops.length - 1 + ' hops',
+              f.route.ms.toFixed(2) + ' ms',
+              layers.earth,
+            );
+        } else {
+          this.markers.pen(scale(at, 1.002), f.route.drop && lab.packetProgress === 1 ? lost : gold, 39);
+          if (layers.labels)
+            this.addLabel(
+              at,
+              lab.packetProgress === 1
+                ? f.route.drop
+                  ? 'Packet dropped'
+                  : lab.to
+                : 'Packet · ' + hop + ' / ' + (stops.length - 1),
+              lab.packetProgress === 1 ? (f.route.drop ? b.name : 'Delivered') : a.name + ' → ' + b.name,
+              layers.earth,
+            );
+        }
       }
     } else if (layers.labels && track) {
       this.addLabel(
         track,
         satelliteName(s, selected),
-        s.altitude.toLocaleString('en-US') + ' km altitude',
+        lab.mode === 'Laser links' && f.topology?.changes.some((c) => c.id === selected)
+          ? f.topology.pending.some((e) => e.a === selected || e.b === selected)
+            ? 'Acquiring laser'
+            : 'Link update'
+          : s.altitude.toLocaleString('en-US') + ' km altitude',
         layers.earth,
       );
     }
-    const dpi = this.renderer.getPixelRatio();
-    this.strokes.flush(dpi);
-    this.markers.flush(dpi);
-    this.renderer.render(this.scene, this.camera);
-    this.dirty = false;
+    this.finish();
   }
 }

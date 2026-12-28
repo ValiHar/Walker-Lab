@@ -18,6 +18,8 @@ export const presets: Record<string, Shell> = {
   'Classroom Delta': { family: 'Delta', planes: 12, slots: 16, phase: 3, inclination: 53, altitude: 1100 },
   'Near-polar Star': { family: 'Star', planes: 6, slots: 11, phase: 2, inclination: 86.4, altitude: 780 },
   'Broadband Delta': { family: 'Delta', planes: 72, slots: 22, phase: 1, inclination: 53.2, altitude: 540 },
+  'Thesis Delta': { family: 'Delta', planes: 72, slots: 22, phase: 22, inclination: 53.2, altitude: 540 },
+  'Adaptive Delta': { family: 'Delta', planes: 5, slots: 10, phase: 2, inclination: 65, altitude: 1700 },
   'Navigation Delta': { family: 'Delta', planes: 3, slots: 8, phase: 1, inclination: 56, altitude: 23222 },
 };
 
@@ -88,4 +90,22 @@ export function groundTrack(s: Shell, id: number, start: number, orbits: number,
   return Array.from({ length: steps * orbits + 1 }, (_, i) =>
     scale(position(s, id, start + (i * period(s)) / steps), R / (R + s.altitude)),
   );
+}
+
+export function ascending(s: Shell, id: number, t: number) {
+  return Math.cos(anomaly(s, Math.floor(id / s.slots), id % s.slots, t)) >= 0;
+}
+export function validateShell(s: Shell): string {
+  const valid = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max;
+  if (!valid(s.altitude, 100, 50000)) return 'Altitude must be between 100 and 50,000 km.';
+  if (!valid(s.inclination, 0, 180)) return 'Inclination must be between 0° and 180°.';
+  if (!Number.isInteger(s.planes) || !valid(s.planes, 1, 360))
+    return 'Enter a whole number of planes from 1 to 360.';
+  if (!Number.isInteger(s.slots) || !valid(s.slots, 1, 360))
+    return 'Enter 1 to 360 whole satellites per plane.';
+  if (!Number.isInteger(s.phase) || !valid(s.phase, 0, s.planes - 1))
+    return 'Phasing F must be an integer from 0 to ' + (s.planes - 1) + '.';
+  if (total(s) > 8192)
+    return 'This viewer supports up to 8,192 satellites. Reduce planes or satellites per plane.';
+  return '';
 }

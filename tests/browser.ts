@@ -27,6 +27,27 @@ try {
       range.dispatchEvent(new Event('input', { bubbles: true }));
     }, value);
   };
+  // Keep the automated walkthrough independent of public feed rate limits.
+  let calls = 0;
+  await page.route('https://celestrak.org/**', async (request) => {
+    calls++;
+    const epoch = new Date().toISOString();
+    const records = [0, 0.3, 60, 60.5, 120, 120.4].map((node, i) => ({
+      OBJECT_NAME: 'Example satellite ' + i,
+      NORAD_CAT_ID: 100078 + i,
+      EPOCH: epoch,
+      MEAN_MOTION: 12,
+      ECCENTRICITY: 0.0001,
+      INCLINATION: 88,
+      RA_OF_ASC_NODE: node,
+      ARG_OF_PERICENTER: 90,
+      MEAN_ANOMALY: i % 2 ? 270 : 90,
+      BSTAR: 0,
+      MEAN_MOTION_DOT: 0,
+      MEAN_MOTION_DDOT: 0,
+    }));
+    await request.fulfill({ json: records, headers: { 'Access-Control-Allow-Origin': '*' } });
+  });
   await page.goto(url, { waitUntil: 'networkidle', timeout: 45000 });
   assert.deepEqual(errors, []);
   assert.equal(await read('sat-count'), '192');
@@ -42,6 +63,21 @@ try {
     ),
   );
   await page.screenshot({ path: 'test-results/constellation.png' });
+  await click('entry');
+  await page.fill('#planes', '7');
+  await page.fill('#slots', '19');
+  await page.fill('#phase', '7');
+  await page.fill('#altitude', '567.89');
+  await page.fill('#inclination', '72.125');
+  await choose('Apply constellation');
+  assert.match(await page.locator('#shell-form .invalid').innerText(), /Phasing/);
+  assert.equal(await read('sat-count'), '192');
+  await page.fill('#phase', '4');
+  await choose('Apply constellation');
+  assert.equal(await read('sat-count'), '133');
+  assert.match(await read('notation'), /72.125°.*133\/7\/4/);
+  await page.screenshot({ path: 'test-results/numbers.png' });
+  await page.selectOption('#preset', 'Classroom Delta');
   await choose('Walker Star');
   assert.match(await read('tip'), /180/);
   await slide('planes', 2);
@@ -91,7 +127,7 @@ try {
   );
   await click('swap');
   assert.equal(await page.inputValue('#from'), 'Sydney');
-  await choose('Hops');
+  await page.selectOption('#algorithm', 'Hops');
   await choose('Flight paths');
   await page.locator('.toggle').filter({ hasText: 'Follow satellite' }).click();
   await slide('revolutions', 3);
@@ -104,6 +140,91 @@ try {
   await click('closer');
   await click('farther');
   await page.screenshot({ path: 'test-results/flight.png' });
+  await choose('Constellation');
+  await page.selectOption('#preset', 'Classroom Delta');
+  await choose('Laser links');
+  await click('timing');
+  await page.fill('#acquisition', '10');
+  await choose('Apply timing');
+  assert.match(await page.locator('#timing-form .invalid').innerText(), /shorter/);
+  await page.fill('#acquisition', '2');
+  await choose('Apply timing');
+  await click('watch');
+  assert.match(await read('handover'), /Acquiring/);
+  assert.ok(Number(await read('fifth-count')) > 0);
+  await page.screenshot({ path: 'test-results/switch.png' });
+  await click('forward');
+  await click('forward');
+  assert.match(await read('handover'), /Connected/);
+  await page.selectOption('#mesh', 'Adaptive peers');
+  await choose('Constellation');
+  await page.selectOption('#preset', 'Thesis Delta');
+  await choose('Packet route');
+  assert.equal(await page.inputValue('#algorithm'), 'Trace');
+  assert.equal(await page.inputValue('#elevation'), '25');
+  await click('compare');
+  assert.equal(await page.locator('[data-algorithm]').count(), 5);
+  await page.screenshot({ path: 'test-results/compare.png' });
+  await page.locator('[data-algorithm=Greedy]').click();
+  assert.equal(await page.inputValue('#algorithm'), 'Greedy');
+  assert.match(await read('trip'), /17/);
+  await page.selectOption('#algorithm', 'DisCoRoute');
+  assert.match(await read('trip'), /Nearest/);
+  await choose('Live routes');
+  const departure = await read('departure-time');
+  await click('forward');
+  assert.notEqual(await read('departure-time'), departure);
+  await choose('Packet');
+  await page.selectOption('#algorithm', 'Trace');
+  await click('forward');
+  assert.match(await read('trip'), /Target/);
+  await page.screenshot({ path: 'test-results/trace.png' });
+  await click('itinerary');
+  assert.match(await read('stops'), /Ranked/);
+  await click('close');
+  await click('options');
+  await page.fill('#count', '5');
+  await page.fill('#limit', '1');
+  await page.fill('#departure', '10');
+  await choose('Recompute route');
+  assert.match(await read('trip'), /hop limit/);
+  await slide('seek', 1);
+  assert.match(await read('trip'), /Packet dropped/);
+  assert.doesNotMatch(await read('leader'), /Delivered/);
+  await choose('Live');
+  await page.waitForSelector('#live-age');
+  assert.equal(await read('sat-count'), '6');
+  await choose('Plane');
+  assert.equal(await read('sat-count'), '2');
+  await click('utc-forward');
+  assert.match(await read('utc-mode'), /Paused/);
+  await click('now');
+  await click('find');
+  await page.fill('#query', '100078');
+  await page.press('#query', 'Enter');
+  assert.equal(await read('live-find'), 'Example satellite 0');
+  await click('inspect-band');
+  await page.selectOption('#tolerance', '2');
+  await click('seed');
+  assert.equal(await page.inputValue('#family'), 'Star');
+  assert.equal(await page.inputValue('#planes'), '3');
+  await choose('Apply constellation');
+  assert.equal(await read('sat-count'), '6');
+  await choose('Live');
+  await page.selectOption('#catalogue', { label: 'OneWeb' });
+  await page.waitForSelector('#live-age');
+  await page.selectOption('#catalogue', { label: 'GPS' });
+  await page.waitForSelector('#live-age');
+  assert.equal(calls, 2);
+  await page.setInputFiles('#elements', {
+    name: 'example.tle',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(`DEMO A
+1 90001U 26001A   26001.00000000  .00000000  00000-0  00000-0 0  9995
+2 90001  53.0000  20.0000 0001000  90.0000 270.0000 15.00000000    12`),
+  });
+  await page.waitForSelector('#live-age');
+  assert.equal(await read('live-find'), 'DEMO A');
   await page.setViewportSize({ width: 390, height: 844 });
   await choose('Constellation');
   await click('expand');

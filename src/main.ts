@@ -1,4 +1,10 @@
 import './style.css';
+import { sources, type Group } from './feed.ts';
+import { LiveView } from './live-view.ts';
+import { comparison, itineraryHTML, linkInfo, linkOptions, routeOptions, tripInfo } from './inspection.ts';
+import type { Algorithm } from './routing.ts';
+import type { Mesh } from './network.ts';
+import { validateShell } from './orbit.ts';
 import { icon, type Icon } from './icons.ts';
 import {
   $,
@@ -35,6 +41,18 @@ function startViewer() {
   }
 }
 const viewer = startViewer();
+const live = new LiveView(lab, viewer);
+live.dialog = showDialog;
+live.closePanel = () => {
+  if (mobile.matches) showPanel(false);
+};
+live.useEstimate = (shell) => {
+  lab.numbers = true;
+  setMode(0);
+  showPanel(true);
+  for (const [key, value] of Object.entries(shell)) input(key).value = String(value);
+  write('tip', 'Draft from Live. The phase is unknown. Apply to replace the current shell.');
+};
 const input = (id: string) => $<HTMLInputElement>('#' + id);
 const pressed = (e: Element, on: boolean) => e.setAttribute('aria-pressed', String(on));
 const write = (id: string, value: string) => {
@@ -51,6 +69,10 @@ function fill(e: HTMLInputElement) {
   }
 }
 function draw() {
+  if (lab.observing) {
+    live.draw();
+    return;
+  }
   const f = lab.frame();
   viewer.draw(lab, f);
   updateStatus(f);
@@ -62,8 +84,11 @@ function showPanel(shown: boolean) {
 function changePanel() {
   const index = views.indexOf(lab.mode);
   $('#panel-title').innerHTML =
-    icon((['controls', 'signal', 'orbit', 'signal'] as Icon[])[index]) + panelLabels[index];
+    icon((['controls', 'signal', 'orbit', 'signal', 'satellite'] as Icon[])[index]) + panelLabels[index];
   $('#expand span').textContent = panelLabels[index];
+  $('#entry').hidden = index !== 0;
+  write('entry', lab.numbers ? 'Sliders' : 'Enter values');
+  main.dataset.view = String(index);
   $('#controls').innerHTML = controlsHTML(lab);
   $('#controls').querySelectorAll<HTMLInputElement>('input[type=range]').forEach(fill);
 }
@@ -71,9 +96,19 @@ function showScope() {
   $('#scope').innerHTML = scopeHTML(lab);
 }
 function showLegend() {
+  if (lab.observing) return;
   const entries: string[] = [];
   if (lab.routing) {
-    entries.push('<i class="dot gold"></i>Packet', '<i class="line peach"></i>Route');
+    if (lab.replay) entries.push('<i class="dot gold"></i>Packet');
+    entries.push('<i class="line peach"></i>Route');
+    if (lab.replay && lab.showCheckpoints && ['Greedy', 'Trace'].includes(lab.algorithm))
+      entries.push('<i class="line mint"></i>Current target');
+  } else if (lab.mode === 'Laser links') {
+    entries.push(
+      '<i class="line lost"></i>Released',
+      '<i class="line gold"></i>Acquiring',
+      '<i class="line mint"></i>Connected',
+    );
   } else {
     entries.push('<i class="dot white"></i>Satellite', '<i class="dot peach"></i>Selected plane');
     if (lab.layers.track) entries.push('<i class="line gold"></i>Ground track');
@@ -86,15 +121,24 @@ function updateUI() {
     .querySelectorAll<HTMLElement>('[data-view]')
     .forEach((el, i) => pressed(el, views[i] === lab.mode));
   changePanel();
+  $('#transport').hidden = lab.observing;
+  $('#live-dock').hidden = !lab.observing;
+  if (lab.observing) {
+    $('#notice').hidden = true;
+    $('#find').title = 'Find by satellite name or NORAD ID';
+    cameraName('Perspective');
+    live.enter();
+    return;
+  }
   showScope();
   showLegend();
   pressed($('#labels'), lab.layers.labels);
-  const speeds = lab.routing ? [0.25, 0.5, 1, 2, 4] : [1, 10, 30, 60, 120, 300, 600];
-  const rate = lab.routing ? lab.packetRate : lab.rate;
+  const speeds = lab.replay ? [0.25, 0.5, 1, 2, 4] : [1, 10, 30, 60, 120, 300, 600];
+  const rate = lab.replay ? lab.packetRate : lab.rate;
   $('#speed').innerHTML = speeds
     .map((v) => `<option value="${v}" ${rate === v ? 'selected' : ''}>${v}×</option>`)
     .join('');
-  $('#seek').setAttribute('aria-label', lab.routing ? 'Packet progress' : 'Orbit time');
+  $('#seek').setAttribute('aria-label', lab.replay ? 'Packet progress' : 'Orbit time');
   $('#find').title = lab.routing ? 'Find a satellite in Constellation' : 'Find satellite';
   draw();
 }
@@ -108,7 +152,16 @@ function updateStatus(f: Frame) {
     const cross = visible.filter((e) => e.cross).length;
     write('active', number(visible.length));
     write('along-count', number(visible.length - cross));
-    write('cross-count', number(cross));
+    const fifth = visible.filter((e) => e.crossing).length;
+    write('cross-count', number(cross - fifth));
+    write('fifth-count', number(fifth));
+    write('event-time', clock(f.topology!.epoch));
+    const message = linkInfo(lab, f);
+    const handover = $('#handover');
+    if (handover.dataset.message !== message) {
+      handover.dataset.message = message;
+      handover.innerHTML = message;
+    }
   } else if (lab.flight) {
     const { latitude, longitude } = coordinates(f.points[lab.selected]);
     write('latitude', Math.abs(latitude).toFixed(2) + '° ' + (latitude >= 0 ? 'N' : 'S'));
@@ -124,32 +177,30 @@ function updateStatus(f: Frame) {
         node.innerHTML = `<b>No route</b><p>${trip.error}</p><button class="primary" id="example">Load connected example</button>`;
       }
     } else if (f.packet) {
-      const { a, b, hop } = f.packet;
-      const title =
-        lab.packetProgress === 1 ? 'Delivered to ' + lab.to : 'Hop ' + hop + ' of ' + (trip.stops.length - 1);
-      const html = `<div class="stat"><span>${number(Math.round(trip.km))} km</span><b>${trip.ms.toFixed(2)} ms</b></div>
-        <div class="hop"><small>${title}</small><strong>${a.name} → ${b.name}</strong></div><button id="itinerary">View all hops ${icon('right', 13)}</button>`;
+      const html = tripInfo(lab, f);
       if (node.dataset.message !== html) {
         node.dataset.message = html;
         node.innerHTML = html;
       }
     }
     const follow = input('follow');
-    follow.disabled = !!trip.error;
+    if (follow) follow.disabled = !!trip.error;
+    write('departure-time', clock(lab.time));
   }
   $('#notice').hidden = !trip?.error;
   const elapsed = lab.time / period(s);
-  const progress = trip ? lab.packetProgress : elapsed - Math.max(0, Math.ceil(elapsed - 1e-10) - 1);
-  write('time-name', trip ? 'Packet flight' : 'Orbit time');
-  const current = trip ? (trip.ms * progress).toFixed(2) + ' ms' : clock(lab.time);
+  const progress = lab.replay ? lab.packetProgress : elapsed - Math.max(0, Math.ceil(elapsed - 1e-10) - 1);
+  write('time-name', lab.replay ? 'Packet flight' : 'Orbit time');
+  const current = trip && lab.replay ? (trip.ms * progress).toFixed(2) + ' ms' : clock(lab.time);
   write('time', current);
   const seek = input('seek');
   seek.value = String(progress);
   seek.setAttribute('aria-valuetext', current);
   fill(seek);
-  for (const id of ['play', 'seek', 'back', 'forward', 'reset']) input(id).disabled = !!trip?.error;
+  for (const id of ['play', 'seek', 'back', 'forward', 'reset'])
+    input(id).disabled = lab.replay && !!trip?.error;
   const play = $('#play');
-  const label = lab.playing ? 'Pause' : trip && progress === 1 ? 'Replay' : 'Play';
+  const label = lab.playing ? 'Pause' : lab.replay && progress === 1 ? 'Replay' : 'Play';
   if (play.title !== label) {
     play.setAttribute('aria-label', label);
     play.title = label;
@@ -161,8 +212,9 @@ function setMode(index: number) {
     showPanel(true);
     return;
   }
-  const leavingTracking = lab.routing || lab.follow;
+  const leavingTracking = lab.routing || lab.follow || lab.observing;
   lab.setMode(views[index]);
+  if (!lab.observing && location.hash) history.replaceState(null, '', location.pathname + location.search);
   if (!mobile.matches) showPanel(true);
   if (lab.routing || lab.flight || leavingTracking) viewer.preset(23, 13);
   if (lab.flight) viewer.focus(position(lab.shell, lab.selected, lab.time));
@@ -191,17 +243,21 @@ function pick(id: number, center = false) {
   }
   updateUI();
 }
-viewer.onSelect = (id) => pick(id);
+viewer.onSelect = (id) => (lab.observing ? live.pick(id) : pick(id));
 viewer.onDrag = unfollow;
 function play() {
+  if (lab.observing) {
+    live.pause();
+    return;
+  }
   if (input('play').disabled) return;
-  if (lab.routing && lab.packetProgress >= 1) lab.packetProgress = 0;
+  if (lab.replay && lab.packetProgress >= 1) lab.packetProgress = 0;
   lab.playing = !lab.playing;
   draw();
 }
 function seek(progress: number) {
   lab.playing = false;
-  if (lab.routing) lab.packetProgress = progress;
+  if (lab.replay) lab.packetProgress = progress;
   else {
     const duration = period(lab.shell);
     const start = Math.max(0, Math.ceil(lab.time / duration - 1e-10) - 1);
@@ -210,16 +266,20 @@ function seek(progress: number) {
   draw();
 }
 function step(dir: number) {
+  if (lab.observing) {
+    live.step(dir);
+    return;
+  }
   if (input('play').disabled) return;
   lab.playing = false;
-  const path = lab.routing ? lab.frame().route : undefined;
+  const path = lab.replay ? lab.frame().route : undefined;
   if (path) {
     const targets = path.stops.map((x) => x.km / path.km);
     lab.packetProgress =
       dir === 1
         ? (targets.find((x) => x > lab.packetProgress + 1e-6) ?? 1)
         : (targets.reverse().find((x) => x < lab.packetProgress - 1e-6) ?? 0);
-  } else lab.time = Math.max(0, lab.time + dir * 60);
+  } else lab.time = Math.max(0, lab.time + dir * (lab.mode === 'Laser links' || lab.rerouting ? 1 : 60));
   draw();
 }
 function fit() {
@@ -230,15 +290,11 @@ function fit() {
 function loadPreset(name: string) {
   lab.load(name);
   fit();
-  lab.follow = lab.routing;
+  lab.follow = lab.replay;
   if (lab.follow) cameraName('Tracking');
   updateUI();
 }
 function restartExample() {
-  lab.from = 'Munich';
-  lab.to = 'Sydney';
-  lab.elevation = 10;
-  lab.metric = 'Distance';
   loadPreset('Classroom Delta');
 }
 
@@ -262,6 +318,12 @@ function changeRange(target: HTMLInputElement) {
     lab.invalidate();
   } else {
     lab.updateShell({ [key]: value });
+    if (key === 'planes' || key === 'slots') {
+      const other = input(key === 'planes' ? 'slots' : 'planes');
+      const limit = key === 'planes' ? 40 : 72;
+      other.max = String(Math.min(Math.max(limit, +other.value), Math.floor(8192 / value)));
+      fill(other);
+    }
     const phase = input('phase');
     phase.max = String(lab.shell.planes - 1);
     phase.disabled = lab.shell.planes === 1;
@@ -277,6 +339,12 @@ function changeRange(target: HTMLInputElement) {
 
 function option(key: string, value: string) {
   switch (key) {
+    case 'playback':
+      lab.rerouting = value === 'Live routes';
+      lab.follow = !lab.rerouting;
+      if (lab.rerouting) viewer.preset(23, 13);
+      cameraName(lab.follow ? 'Tracking' : 'Perspective');
+      break;
     case 'family':
       lab.updateShell({ family: value.split(' ')[1] as Shell['family'] });
       break;
@@ -285,9 +353,6 @@ function option(key: string, value: string) {
       break;
     case 'path':
       lab.pathOnly = value === 'Route only';
-      break;
-    case 'metric':
-      lab.metric = value === 'Distance' ? 'Distance' : 'Hops';
       break;
   }
   const time = lab.packetProgress,
@@ -305,9 +370,16 @@ function toggle(target: HTMLInputElement) {
   if (key === 'follow') {
     lab.follow = value;
     cameraName(value ? 'Tracking' : 'Free orbit');
-  } else if (key === 'along' || key === 'cross') {
+  } else if (key === 'along' || key === 'cross' || key === 'fifth') {
     lab.settings[key] = value;
     lab.layers.network = true;
+    if (key === 'fifth')
+      write(
+        'watch',
+        lab.settings.fifth || lab.settings.mesh === 'Adaptive peers'
+          ? 'Next handover'
+          : 'Try a fifth-laser switch',
+      );
   } else if (key === 'showTrack') lab.layers.track = value;
   else if (key === 'showRings') lab.layers.rings = value;
   else {
@@ -322,6 +394,14 @@ function select(target: HTMLSelectElement) {
   const key = target.id,
     v = target.value;
   switch (key) {
+    case 'algorithm':
+      selectAlgorithm(v as Algorithm);
+      break;
+    case 'mesh':
+      lab.settings.mesh = v as Mesh;
+      lab.layers.network = true;
+      updateUI();
+      break;
     case 'from':
     case 'to': {
       const other = key === 'from' ? 'to' : 'from';
@@ -338,10 +418,13 @@ function select(target: HTMLSelectElement) {
       pick(lab.plane * lab.shell.slots + (+v - 1), true);
       break;
     case 'preset':
-      if (v !== 'Custom') loadPreset(v);
+      if (v === 'Custom') {
+        lab.numbers = true;
+        changePanel();
+      } else loadPreset(v);
       break;
     case 'speed':
-      if (lab.routing) lab.packetRate = +v;
+      if (lab.replay) lab.packetRate = +v;
       else lab.rate = +v;
       break;
   }
@@ -355,6 +438,10 @@ function showDialog(content: string) {
   dialog.scrollTop = 0;
 }
 function find() {
+  if (lab.observing) {
+    live.find();
+    return;
+  }
   showDialog(
     `<h2>Find satellite</h2><input id="query" type="search" autocomplete="off" placeholder="Plane 03 or P03 S06" aria-label="Search plane or satellite"><div id="results"></div>`,
   );
@@ -388,10 +475,90 @@ function find() {
   search.focus();
 }
 function itinerary() {
-  const path = lab.frame().route!;
-  showDialog(`<h2>${lab.from} → ${lab.to}</h2><p>Choose a stop to position the packet there. The time at each stop counts propagation since departure.</p>
-    <div id="results">${path.stops.map((stop, i) => `<button data-hop="${stop.km / path.km}">${i}. ${stop.name}<span>${((stop.km / path.km) * path.ms).toFixed(2)} ms</span></button>`).join('')}</div>`);
+  showDialog(itineraryHTML(lab, lab.frame().route!));
 }
+function selectAlgorithm(id: Algorithm) {
+  lab.algorithm = id;
+  lab.invalidate();
+  updateUI();
+}
+function watch() {
+  lab.playing = false;
+  if (!lab.settings.fifth && lab.settings.mesh !== 'Adaptive peers') lab.settings.fifth = true;
+  const event = lab.scheduler.next(lab.shell, lab.settings, lab.time, lab.selected);
+  lab.layers.network = true;
+  if (!event) {
+    updateUI();
+    $('#handover').textContent =
+      'No change in the next 12 updates. Try a longer range, another satellite or a later time.';
+    return;
+  }
+  lab.selected = event.id;
+  lab.time = event.time;
+  lab.rate = 1;
+  lab.scope = 'All planes';
+  lab.follow = true;
+  viewer.preset(23, 13);
+  cameraName('Tracking');
+  updateUI();
+  if (mobile.matches) showPanel(false);
+}
+function submitForm(form: HTMLFormElement) {
+  const value = (key: string) => input(key).valueAsNumber;
+  const invalid = (msg: string) => {
+    form.querySelector('.invalid')!.textContent = msg;
+  };
+  const valid = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max;
+  if (form.id === 'shell-form') {
+    const shell: Shell = {
+      family: input('family').value as Shell['family'],
+      planes: value('planes'),
+      slots: value('slots'),
+      phase: value('phase'),
+      altitude: value('altitude'),
+      inclination: value('inclination'),
+    };
+    const msg = validateShell(shell);
+    if (msg) return invalid(msg);
+    lab.updateShell(shell);
+    lab.playing = false;
+    fit();
+  } else if (form.id === 'timing-form') {
+    const interval = value('interval'),
+      acquisition = value('acquisition');
+    if (!valid(interval, 1, 120)) return invalid('The interval must be 1 to 120 whole seconds.');
+    if (!(acquisition >= 0 && acquisition < interval))
+      return invalid('Acquisition must be at least zero and shorter than one interval.');
+    Object.assign(lab.settings, { interval, acquisition });
+    dialog.close();
+  } else if (form.id === 'policy-form') {
+    const count = value('count'),
+      radius = value('radius'),
+      limit = value('limit'),
+      uncertainty = value('uncertainty'),
+      time = value('departure');
+    if (!(time >= 0 && time <= 1e9)) return invalid('Use 0 to 1,000,000,000 seconds for departure.');
+    if (!valid(count, 1, 50)) return invalid('Trace takes 1 to 50 intermediate targets.');
+    if (!(radius > 0 && radius <= 500)) return invalid('Use a positive transit radius up to 500%.');
+    if (!(uncertainty >= 0 && uncertainty <= 50)) return invalid('Egress radius must be 0 to 50%.');
+    if (!valid(limit, 1, 512)) return invalid('Enter a whole number from 1 to 512 for the hop limit.');
+    lab.policy = { count, radius, uncertainty, limit };
+    lab.time = time;
+    lab.showCheckpoints = input('checkpoints').checked;
+    dialog.close();
+  }
+  lab.invalidate();
+  updateUI();
+  if (form.id === 'shell-form')
+    write('tip', 'Applied ' + number(total(lab.shell)) + ' satellites. ' + tip('family', lab));
+}
+document.addEventListener('submit', (e) => {
+  if (e.target instanceof HTMLFormElement) {
+    e.preventDefault();
+    submitForm(e.target);
+  }
+});
+
 function closePopup() {
   popup.hidden = true;
   pressed($('#layers'), false);
@@ -414,8 +581,12 @@ function openPopup(id: string) {
 function cameraPreset(i: number, name: string) {
   unfollow();
   if (i === 4) {
-    const frame = lab.frame();
-    viewer.focus(frame.packet?.at ?? frame.points[lab.selected]);
+    if (lab.observing) {
+      if (live.selected) viewer.focus(live.selected.point);
+    } else {
+      const frame = lab.frame();
+      viewer.focus(frame.packet?.at ?? frame.points[lab.selected]);
+    }
   } else viewer.preset([23, 89.999, -89.999, 0][i], i === 0 ? 13 : 0);
   cameraName(name);
   closePopup();
@@ -435,7 +606,7 @@ const actions: Record<string, () => void> = {
   forward: () => step(1),
   reset: () => {
     lab.playing = false;
-    if (lab.routing) lab.packetProgress = 0;
+    if (lab.replay) lab.packetProgress = 0;
     else lab.time = 0;
     draw();
   },
@@ -449,6 +620,15 @@ const actions: Record<string, () => void> = {
   collapse: () => showPanel(false),
   shade: () => showPanel(false),
   example: restartExample,
+  entry: () => {
+    lab.numbers = !lab.numbers;
+    changePanel();
+    $('#panel').scrollTop = 0;
+  },
+  watch,
+  timing: () => showDialog(linkOptions(lab)),
+  options: () => showDialog(routeOptions(lab)),
+  compare: () => showDialog(comparison(lab)),
   itinerary,
   swap: () => {
     [lab.from, lab.to] = [lab.to, lab.from];
@@ -483,12 +663,20 @@ document.addEventListener('click', (e) => {
   const data = btn.dataset;
   if (data.view !== undefined) setMode(+data.view);
   else if (data.option) option(data.option, btn.textContent!);
-  else if (data.pick !== undefined) {
+  else if (data.algorithm) {
+    dialog.close();
+    selectAlgorithm(data.algorithm as Algorithm);
+  } else if (data.pick !== undefined) {
     dialog.close();
     pick(+data.pick, true);
     if (mobile.matches) showPanel(false);
   } else if (data.hop !== undefined) {
     dialog.close();
+    if (lab.rerouting) {
+      lab.rerouting = false;
+      lab.invalidate();
+      updateUI();
+    }
     lab.follow = true;
     input('follow').checked = true;
     cameraName('Tracking');
@@ -527,16 +715,36 @@ document.onkeydown = (e) => {
   else if (e.key === 'ArrowLeft') step(-1);
   else if (e.key.toLowerCase() === 'h') showPanel(main.classList.contains('collapsed'));
   else if (e.key.toLowerCase() === 'r') fit();
-  else if ('1234'.includes(e.key)) setMode(+e.key - 1);
+  else if ('12345'.includes(e.key)) setMode(+e.key - 1);
   else return;
   e.preventDefault();
 };
 mobile.onchange = () => showPanel(!mobile.matches);
 showPanel(!mobile.matches);
 updateUI();
+function openLink() {
+  const [view, feed] = location.hash.slice(1).toLowerCase().split('/');
+  if (view === 'live') {
+    const group = (Object.keys(sources) as Group[]).find(
+      (name) => name.toLowerCase().replaceAll(' ', '-') === feed,
+    );
+    live.openFeed(group ?? 'GPS');
+    if (!lab.observing) setMode(4);
+  } else if (view === 'thesis' || view === 'handover') {
+    const thesis = view === 'thesis';
+    lab.load(thesis ? 'Thesis Delta' : 'Classroom Delta');
+    lab.pathOnly = thesis;
+    setMode(thesis ? 3 : 1);
+    if (!thesis) watch();
+    else updateUI();
+    history.replaceState(null, '', '#' + view);
+  }
+}
+window.addEventListener('hashchange', openLink);
+openLink();
 let last = performance.now();
 function frame(now: number) {
-  if (lab.playing || viewer.dirty) {
+  if (lab.playing || viewer.dirty || (lab.observing && live.due())) {
     lab.tick(Math.min((now - last) / 1000, 0.2));
     draw();
   }

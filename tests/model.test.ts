@@ -21,7 +21,8 @@ import {
   surface,
   total,
 } from '../src/orbit.ts';
-import { C, canSee, defaults, links, packetAt, pairs, route, stations } from '../src/network.ts';
+import { C, packetAt, route } from '../src/routing.ts';
+import { canSee, defaults, links, pairs, stations } from '../src/network.ts';
 import { Lab } from '../src/state.ts';
 
 const shell = presets['Classroom Delta'];
