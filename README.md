@@ -1,41 +1,139 @@
 # Walker Lab
 
-[Open the interactive demonstrator](https://valihar.github.io/Walker-Lab/)
+**[Open Simulation](https://valihar.github.io/Walker-Lab/)** · **[Explore Live](https://valihar.github.io/Walker-Lab/#live)** · **[Try GCR](https://valihar.github.io/Walker-Lab/#thesis/santiago)** · [Run locally](#run-locally)
 
-Explore a satellite shell in 3D, change its geometry and watch a packet travel through it. The simulation runs entirely in the browser. Live reads public orbital elements from CelesTrak. The orbit model, link selection, routing, rendering and interface logic are written in TypeScript. No server, API key, OMNeT++ or FLoRaSat installation is needed.
+Build a Walker constellation in 3D, watch laser links switch between satellites and follow a packet across the network. Walker Lab teaches orbital mechanics and **Geographic Checkpoint Routing (GCR)** in a WebGL 2 browser. The TypeScript app runs without a backend, API key, OMNeT++ or FLoRaSat.
 
-[![Walker Lab showing 192 satellites over the Earth](docs/constellation.png)](https://valihar.github.io/Walker-Lab/)
+[![Walker Lab in Simulation mode with 192 satellites and the Walker Delta controls](docs/constellation.png)](https://valihar.github.io/Walker-Lab/)
 
-## Try the experiments
+## Simulation
 
-[Configure GCR](https://valihar.github.io/Walker-Lab/#thesis/edit) · [Explore a failed delivery](https://valihar.github.io/Walker-Lab/#thesis/santiago) · [Compare the thesis routes](https://valihar.github.io/Walker-Lab/#thesis) · [Watch a laser switch](https://valihar.github.io/Walker-Lab/#handover) · [Open the live sky](https://valihar.github.io/Walker-Lab/#live)
+Start in **Overview**. The **View** menu changes what you see while keeping the same constellation, clock, laser settings and routing policy. Use **Edit shell** to change the geometry from another view. Loading a preset resets the scenario.
 
-**Simulation** keeps one shell, clock, laser configuration and routing policy. The **View** selector at the top of the control panel changes what you see. **Edit shell** is available from every specialized view. Choosing a preset loads that scenario's starting settings. The Layers menu lets you combine overlays.
+| View             | Try it                                                                                                                                                                                                                                    |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Overview**     | Start with **Classroom Delta**. Choose the **North Pole** camera and switch between Walker Delta and Walker Star. Use **Enter values** for exact parameters.                                                                              |
+| **Laser links**  | [Open a handover](https://valihar.github.io/Walker-Lab/#handover) and step forward twice. The released link is dashed red. The new link turns from gold to mint when it can carry traffic. Change the acquisition delay under **Timing**. |
+| **Flight paths** | Find `P03 S06` in Classroom Delta. Enable **Follow satellite** and set **Orbits ahead** to 2. Watch how Earth’s rotation shifts the yellow ground track west on the second pass.                                                          |
+| **Packet route** | [Open the thesis scenario](https://valihar.github.io/Walker-Lab/#thesis) and choose **Compare**. Pick a route, then use **Inspect all hops** to jump to a relay and see why it chose its next neighbour.                                  |
 
-1. In **Overview**, use **Enter values** for exact Walker parameters or adjust the sliders. Compare Delta and Star from the North Pole camera. Isolate three planes and change F. The editor accepts up to 8,192 simulated satellites per shell.
-2. In **Laser links**, try a fifth-laser switch in Classroom Delta or select Adaptive Delta and choose **Next handover**. The dashed red line marks the released peer. Gold indicates acquisition. The replacement turns mint once it can carry a packet. Step a second at a time or play at 1×. Change the scheduling interval and acquisition delay under **Timing**.
-3. In **Flight paths**, find `P03 S06` and follow it for two orbits. The yellow ground track shifts west as Earth rotates. Turn off Earth under Layers to see the full geometry.
-4. In **Packet route**, load Thesis Delta and compare the algorithms from TUM to Sydney, Santiago or Cupertino. Pick a result to replay. **Inspect all hops** explains each choice. **Moving mesh** recomputes routes as orbital time moves. Switching back to **Packet** freezes that departure for slow-motion playback.
+In **Packet route**, **Moving mesh** recalculates routes as satellites move. **Packet** freezes the network at departure for hop-by-hop replay. Filtering planes or selecting **Route only** leaves the routing graph intact.
 
-**Live** pauses the simulation. Return to Simulation to resume the same view and departure. Choose [GPS](https://valihar.github.io/Walker-Lab/#live/gps), [OneWeb](https://valihar.github.io/Walker-Lab/#live/oneweb) or [Starlink](https://valihar.github.io/Walker-Lab/#live/starlink). Search by name or NORAD ID. Select a shell or plane, inspect the node distribution and change the grouping tolerance. Edit an inferred Walker shell to experiment with its approximate geometry.
+<details>
+<summary>Controls and keyboard shortcuts</summary>
 
-![Following Trace across a geographic checkpoint](docs/trace.png)
+Drag to rotate, scroll or pinch to zoom, and select a satellite to highlight its plane. Use **Visible layers** to combine overlays. On small screens, open the controls in the upper left to find **View**.
 
-Drag to orbit, scroll or pinch to zoom and click a satellite to select it. On narrow screens the upper-left control opens the parameter drawer. The question mark opens a guide.
+| Key                   | Action                                               |
+| --------------------- | ---------------------------------------------------- |
+| `1` / `2` / `3` / `4` | Overview / Laser links / Flight paths / Packet route |
+| `5`                   | Open Live                                            |
+| `Space`               | Play or pause                                        |
+| `←` / `→`             | Step the clock or move one packet hop                |
+| `/`                   | Find a satellite                                     |
+| `R`                   | Reset the camera                                     |
+| `H`                   | Show or hide controls                                |
 
-| Key     | Action                                             |
-| ------- | -------------------------------------------------- |
-| 1 to 4  | Choose a simulation view                           |
-| 5       | Open Live                                          |
-| Space   | Play or pause                                      |
-| ← and → | Step the active clock or advance by one packet hop |
-| /       | Find a satellite                                   |
-| R       | Reset the camera                                   |
-| H       | Show or hide parameters                            |
+</details>
+
+## Experiment with Geographic Checkpoint Routing
+
+The sending station gives a packet an ordered list of geographic areas. Each satellite chooses a neighbour that can help reach the next area. **Greedy** aims directly at the destination. **Trace** adds intermediate targets.
+
+How big should a target be? One satellite can clear several overlapping targets at once. A single hop can also skip over a small target and send the packet on a long detour. Try sending a packet from the Technical University of Munich (TUM) to Santiago.
+
+[![The Santiago experiment compares five policies at the same 48 departures. Red bars mark failed deliveries.](docs/sweep.png)](https://valihar.github.io/Walker-Lab/#thesis/santiago)
+
+1. [Open the TUM–Santiago experiment](https://valihar.github.io/Walker-Lab/#thesis/santiago). Choose **Next failure** to jump to departure 8 of 48.
+2. Select **Thesis example · 80%**. Use **Inspect all hops** to find where a relay sends the packet farther from the active target. This packet reaches the 64-hop inter-satellite limit.
+3. At the same departure, choose **Compare → Uniform · 150%**. The wider transit areas let the packet reach Santiago in eight hops, including both ground links.
+
+With the transit radius set to 80% of the satellite’s ground coverage radius, **38 of 48** simulated packets arrived. At 150%, **all 48** arrived. Repeat the comparison with Cupertino to see how the latitude limit affects delivery paths.
+
+### Design your own GCR policy
+
+[Open Configure GCR](https://valihar.github.io/Walker-Lab/#thesis/edit) or select a GCR algorithm in **Packet route**. The preview updates as you edit. Choose **Recompute route** to apply the draft.
+
+- **Place checkpoints.** In Trace, try **Great circle** or use **Limit latitude** to keep target centres within the shell’s reach. Choose **Custom list** to reorder targets and edit each centre in degrees and radius in kilometres. The **June radius rule** starts at 150% and uses 100% from the first latitude adjustment onwards.
+- **Change relay decisions.** Choose an uplink direction, set the hop limit or penalize one congested plane. At 50% status weight, a neighbour 400 km from the target scores as 800 km. The lowest score wins.
+- **Test a downlink failure.** On the initial TUM–Sydney route, set **Downlinks** to **Nearest only**. Compare **Drop packet** with **Restricted flooding** to see whether a nearby relay can deliver it.
+
+Use **Compare → Compare GCR over one orbit** to test your settings at 48 evenly spaced departures. Each column uses the same network for every policy. Choose a row to replay the selected departure.
+
+[View the policy editor](docs/gcr.png) · [See a packet in flight](docs/trace.png) · [Read the routing review and full results](docs/routing.md)
+
+## Live
+
+Open [GPS](https://valihar.github.io/Walker-Lab/#live/gps), [OneWeb](https://valihar.github.io/Walker-Lab/#live/oneweb) or [Starlink](https://valihar.github.io/Walker-Lab/#live/starlink). The catalogue also includes Galileo, GLONASS, BeiDou, Iridium NEXT and space stations. Opening Live pauses Simulation. Return to **Simulation** to continue from the same view and packet position.
+
+1. Find a satellite by name or NORAD ID. Switch between **All**, **Shell** and **Plane** to isolate its neighbours.
+2. Under **Inferred shells**, choose **Inspect**. Change **Grouping tolerance** and watch how the estimated plane count changes.
+3. When **Edit as Walker** is available, open the estimate in Simulation. Review the geometry and phasing, then choose **Apply constellation**. The draft starts at `F = 0` because the plane spacing alone cannot determine phasing.
+
+**How live is Live?** Walker Lab uses SGP4 to estimate positions at the displayed UTC time from [CelesTrak orbital elements](https://celestrak.org/NORAD/elements/). Positions update every second. The browser [caches each catalogue](src/feed.ts) for two hours, following [CelesTrak’s usage policy](https://celestrak.org/usage-policy.php). The panel shows when the data was fetched and the age of the orbital elements. Switch to **Simulation** to model laser links and routing.
+
+Use **Import TLE / JSON** to load a file locally. It stays in memory on your device.
+
+<details>
+<summary>Catalogue formats, inference and cache behaviour</summary>
+
+Iridium NEXT and Space stations use named two-line elements (TLEs). Other groups use [GP JSON](https://celestrak.org/NORAD/documentation/gp-data-formats.php) to preserve six-digit IDs. [Satellite.js](public/Satellite-LICENSE.txt) propagates the elements locally. Use the UTC controls to pause, jump ten minutes or return to the present. Old elements, orbital manoeuvres and clock errors reduce accuracy.
+
+[Shell inference](src/catalog.ts) groups satellites by mean altitude and inclination at a common epoch, then clusters the right ascension of the ascending node (RAAN) around a circle. The draft uses the supported plane count and median population. Deployment orbits, drift and sparse coverage can split or merge groups. Delta-like and Star-like labels are estimates.
+
+With storage enabled, the cache survives page reloads. [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) let supported browsers coordinate downloads across tabs in one profile. If a refresh fails, Live marks the previous catalogue stale, keeps it visible and stops automatic retries.
+
+</details>
+
+## How the model works
+
+[Walker geometry](src/orbit.ts) uses the [notation](https://help.agi.com/stk/content/stk/tools-12.htm) `i° : T/P/F` for inclination, total satellites, orbital planes and phasing. **Thesis Delta** is `53.2° : 1584/72/22` at 540 km. Each of its 72 planes carries 22 satellites. The phasing factor `F = 22` shifts satellites in adjacent planes by 5° along their orbits.
+
+| Routing algorithm                      | How it chooses a path                                                                          |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [Dijkstra](src/routing.ts)             | Minimizes total 3D distance, including both ground links.                                      |
+| [Breadth-first search](src/routing.ts) | Minimizes the number of hops, including both ground links.                                     |
+| [GCR Greedy](src/geographic.ts)        | Ranks local neighbours against the destination.                                                |
+| [GCR Trace](src/geographic.ts)         | Ranks local neighbours against the first outstanding checkpoint.                               |
+| [DisCoRoute](src/discoroute.ts)        | Uses a fixed Walker Delta grid, flight direction and latitude to choose where to cross planes. |
+
+Delay measures one-way propagation at 299,792.458 km/s. The model omits processing, queueing, bandwidth limits and transfers between shells. At 1× speed, playback stretches each trip to 12 seconds.
+
+The GCR implementation draws on Valentin Hartig’s 2024 TUM master’s thesis _Segment Routing based on Geographic Checkpoints for Time-Varying Networks_ and the [LEO-NET paper](https://doi.org/10.1145/3697253.3697268). The [routing review](docs/routing.md) explains how the browser model differs from the original TCP simulation and compares all five methods on the same shell.
+
+<details>
+<summary>Orbit and laser link assumptions</summary>
+
+Walker Lab models circular two-body motion over a spherical Earth with radius 6,371 km, gravitational parameter 398,600.4418 km³/s² and sidereal rotation period 86,164.0905 seconds. The first ascending node starts at Greenwich. Adjacent nodes are spaced by `360°/P` in Delta and `180°/P` in Star. Adjacent planes differ by `360° × F/T` along their orbits. The editor supports up to 8,192 simulated satellites per shell. The model omits drag, perturbations and collision avoidance.
+
+The [link scheduler](src/topology.ts) pairs consecutive slots along each orbit and offers three ways to link adjacent planes.
+
+- **Fixed offsets** minimize mean squared distance between paired slots over an orbit.
+- **Thesis mesh** pairs corresponding slots and accounts for phase at the Delta wrap. Star leaves its seam open and requires matching directions and absolute latitudes of at most 70° at both endpoints.
+- **Adaptive peers** propose the two nearest eligible satellites across the next boundary. Shorter proposals reserve their terminals first.
+
+The optional fifth laser connects mutual nearest neighbours in different planes travelling in opposite directions, inspired by [Mark Handley’s inter-mesh links](https://doi.org/10.1145/3286062.3286075). The matching rule and timing are modelling choices.
+
+Initial assignments start connected. By default, the scheduler updates every 10 seconds and a new cross-plane assignment takes 2 seconds to acquire. An acquiring laser cannot forward packets. Range, Earth obstruction, the latitude cutoff and direction constraints can also remove links between updates. Rewinding reconstructs the schedule.
+
+![A laser terminal releasing one peer and acquiring another](docs/switch.png)
+
+</details>
+
+<details>
+<summary>Checkpoint reach and routing constraints</summary>
+
+The [thesis preset](https://valihar.github.io/Walker-Lab/#thesis) uses a 25° elevation mask, ten intermediate targets with radii of 80% of the footprint radius and an exact destination.
+
+[Geographic forwarding](src/geographic.ts) measures the surface distance `d` from the point directly below the satellite to the target centre. A transit checkpoint of radius `q` is reached when `d ≤ q`. At the destination, the whole uncertainty area must fit inside the footprint of radius `R`, so `d + q ≤ R`. The [routing review](docs/routing.md) covers access selection, neighbour ranking, loop detection and recovery.
+
+[DisCoRoute](https://arxiv.org/abs/2208.02128) requires **Fixed offsets** or **Thesis mesh** on a Delta shell with at least three planes and two satellites per plane. A missing grid link stops the packet. Fifth-laser shortcuts are excluded.
+
+</details>
 
 ## Run locally
 
-Use Node.js 22.18+ or a recent 24+ release, npm and a WebGL 2 browser.
+Use Node.js 22.18 or newer, npm and a WebGL 2 browser.
 
 ```sh
 git clone https://github.com/ValiHar/Walker-Lab.git
@@ -44,85 +142,27 @@ npm ci
 npm run dev
 ```
 
-`npm run check` runs the model tests, type checking and production build. `npm run preview` serves the built files. To exercise the interface with Playwright, keep a local server running and point the browser suite at it. The default browser is installed Google Chrome. Set `BROWSER_CHANNEL=chromium` to use Playwright Chromium.
+Open the local URL printed by the development server.
+
+| Command                 | Purpose                                                                                 |
+| ----------------------- | --------------------------------------------------------------------------------------- |
+| `npm run check`         | Run model tests, type-check TypeScript and build the static site in `dist/`.            |
+| `npm run preview`       | Serve the production build locally.                                                     |
+| `npm run audit:routing` | Reproduce the [routing comparison](docs/routing.md) for Sydney, Santiago and Cupertino. |
+
+With the development server still running, run the browser checks in a second terminal. Substitute the server’s URL if it uses a different port.
 
 ```sh
 npm run test:browser -- http://localhost:5173/
 npm run test:cache -- http://localhost:5173/
-npm run audit:routing
 ```
 
-## Simulation and data
+The tests use installed Google Chrome by default. Set `BROWSER_CHANNEL=chromium` to use an installed Playwright Chromium browser. Both suites use simulated catalogue responses to avoid polling CelesTrak.
 
-### Walker geometry
+<details>
+<summary>Publish to GitHub Pages</summary>
 
-[Orbit geometry](src/orbit.ts) uses circular two-body motion about a spherical Earth of radius 6,371 km, gravitational parameter 398,600.4418 km³/s² and sidereal rotation period 86,164.0905 seconds. The first ascending node starts at Greenwich. Lighting follows the camera. The model omits perturbations, collision avoidance and atmospheric drag.
-
-The [Walker convention](https://help.agi.com/stk/content/stk/tools-12.htm) `i° : T/P/F` specifies inclination, satellite count, plane count and integer phasing. Each plane has `T/P` equally spaced satellites. Adjacent planes differ by `360° × F/T` along their orbits. The ascending nodes are spaced by `360°/P` for Delta and `180°/P` for Star.
-
-### Optical topology
-
-![A laser terminal changing peers](docs/switch.png)
-
-The [link scheduler](src/topology.ts) builds a fresh assignment from orbital positions at each scheduling boundary. Consecutive slots provide the two along-track links. Three options control neighbouring planes.
-
-- **Fixed offsets** minimize mean squared distance between paired slots over an orbital revolution.
-- **Thesis mesh** pairs corresponding slots and accounts for phase at the Delta wrap. Star leaves its seam open and requires matching directions and a latitude of at most 70° at both endpoints.
-- **Adaptive peers** let each satellite propose its two nearest eligible peers across the next boundary. Shorter proposals reserve their terminals first. Each side can serve one peer.
-
-The optional fifth laser uses mutual nearest neighbours in different planes travelling in opposite directions. This experiment takes inspiration from [Mark Handley's inter-mesh links](https://doi.org/10.1145/3286062.3286075). The specific matching rule, scheduling interval and acquisition delay are modelling choices.
-
-Assignments start connected at time zero. By default the scheduler revisits them every 10 seconds. A new cross-plane assignment takes 2 seconds to acquire. An acquiring link cannot forward packets. Range, Earth obstruction, the latitude cutoff and direction constraints can also remove links between updates. Rewinding reconstructs the schedule from simulation time. The display counts a switch for each terminal that changes directly between two peers at an update. The plane filter only changes the display.
-
-### Routing experiments
-
-[Route computation](src/routing.ts) receives a common graph at departure. A ground link must meet the chosen elevation mask. The downlink setting can restrict the receiving station to the nearest visible satellite or simulate an outage. The route includes access, relay and egress hops. Distance is the sum of the three-dimensional link lengths. Delay is the one-way propagation time at 299,792.458 km/s. The animation expands one trip to 12 seconds at 1×. Processing, queueing, bandwidth, and multi-shell transitions are omitted.
-
-| Algorithm            | Decision rule                                                                                                                          |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Dijkstra             | Minimize total distance across the graph including both ground links.                                                                  |
-| Breadth-first search | Minimize the number of links including both ground links.                                                                              |
-| GCR Greedy           | Carry a single geographic egress target and choose each relay locally.                                                                 |
-| GCR Trace            | Follow ordered great-circle checkpoints and then the egress target.                                                                    |
-| DisCoRoute           | Use fixed Walker Delta offsets to determine horizontal and vertical steps. Flight direction and latitude decide where to cross planes. |
-
-[Geographic forwarding](src/geographic.ts) follows Valentin Hartig's 2024 TUM thesis _Segment Routing based on Geographic Checkpoints for Time-Varying Networks_, sections 4.3 and 6.2, and the [GCR paper](https://doi.org/10.1145/3697253.3697268). The ingress chooses the closest visible access satellite to the first target in the preferred orbital direction. The quadrant is based on the destination with wrapped longitude. An empty preferred set falls back to the other direction.
-
-Each relay clears consecutive reached targets, excludes the sender and ranks connected neighbours by surface distance to the active target divided by a status weight. Weights default to one. Trace uses spherical interpolation and clips excess latitude to the reachable band. Transit reach compares nadir distance with the transit radius. For egress the full uncertainty area must fit in the footprint. This follows the geometric criterion in section 4.3.1 and the paper where the final comparison in thesis Algorithm 5 is ambiguous. A repeated forwarding state, exhausted hop budget or dead end returns a replayable partial path with the drop reason.
-
-**Thesis Delta** uses `53.2° : 1584/72/22` at 540 km, a 25° elevation mask, ten intermediate targets with 80% footprint radii and a point destination. The station coordinates follow thesis Table 5.1. The initial phase, spherical Earth, idealized radios and timing affect the result. This preset illustrates the algorithms. It cannot reproduce the original TCP measurements.
-
-[DisCoRoute](src/discoroute.ts) implements the two-ended latitude decisions in [Stock, Fraire and Hermanns, Algorithms 3 and 4](https://arxiv.org/abs/2208.02128). The access and egress satellites minimize their own slant ranges. A search over signed grid displacements accounts for wraparound and the actual per-plane slot shifts. This method requires a fixed Delta grid and ignores extra crossing lasers. An unavailable required edge stops the packet. There is no fallback to another routing algorithm.
-
-### Configure GCR
-
-![GCR policy editor](docs/gcr.png)
-
-Select **GCR · Trace** or **GCR · Greedy** and choose **Configure GCR**. The preview updates as you edit. **Recompute route** applies the changes. Closing the editor discards the draft.
-
-- Trace can follow the shortest arc, limit latitude with an adjustable inset, use the June radius rule or follow a **Custom list**. The custom list begins with the generated points. Change individual latitudes, longitudes and radii, move targets up or down, insert or remove them. Custom coordinates stay fixed as the endpoints move.
-- Both GCR policies support uplink preferences, egress uncertainty, an inter-satellite hop budget and a status penalty for a chosen plane. Try **Nearest only** downlinks on the initial TUM–Sydney example. Compare **Drop packet** with **Restricted flooding**.
-- **Compare → Compare GCR over one orbit** samples 48 departures on the current shell. Use **Next failure** or the time slider, then select any row to replay that policy at the chosen time.
-
-The [routing review and paired experiment](docs/routing.md) map the implementation to the thesis, paper and simulator, explain the limits of each method and report results for every destination. Run `npm run audit:routing` to reproduce the table.
-
-### Live catalogue and inference
-
-The browser reads [CelesTrak GP elements](https://celestrak.org/NORAD/elements/) directly. Iridium NEXT and Space stations use named two-line elements. GPS, Galileo, GLONASS, BeiDou, OneWeb and Starlink use [GP JSON with OMM fields](https://celestrak.org/NORAD/documentation/gp-data-formats.php) to preserve six-digit catalogue IDs. You can also import a TLE or GP JSON file locally. Files stay in memory and are never uploaded.
-
-[Satellite.js](public/Satellite-LICENSE.txt) propagates the elements with SGP4 to the displayed UTC time. Positions update once per second. The controls pause, jump ten minutes or return to the present. The selected object's element age and feed download time are separate. Older elements, manoeuvres or an inaccurate device clock reduce accuracy. The positions are estimates without live telemetry or operator link data.
-
-The [browser cache](src/feed.ts) stores validated public elements separately for each group for two hours, following [CelesTrak's usage policy](https://celestrak.org/usage-policy.php). The Live panel shows where the data came from and the next check time. Changing the clock, following a satellite and regrouping planes use local calculations. Imported files are never saved in the public feed cache.
-
-- **Memory cache** reuses elements in the open page. **Browser cache** also works after reloads when browser storage is available. Tabs in the same browser profile and storage partition use [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) where supported to coordinate downloads.
-- **Stale cache** keeps old elements visible while the active Live view checks for updates. Invalid catalogues and HTTP errors leave the last usable copy intact. A failed refresh displays a warning and stops automatic retries.
-- Each device or browser profile maintains its own cache. Clearing site data removes it. Automated browser tests use generated input to avoid polling public services.
-
-[Inference](src/catalog.ts) groups mean altitudes and inclinations at a common epoch. Within each band, it starts after the widest empty angular gap and clusters right ascensions of the ascending node (RAAN) on a circle. The inspector exposes tolerances and counts small clusters separately. Delta-like and Star-like labels are hints from inclination and angular span. Transfer orbits, drift, sparse coverage and unequal populations can distort them. The editor uses supported plane count and median population as a draft. F starts at zero because spacing alone does not determine phasing. Simulated links and routes apply only to the editable model.
-
-## Publish to GitHub Pages
-
-GitHub Pages serves the root of `gh-pages`. The TypeScript source is on `main`. Run `npm run check` first. For the first deployment from a fresh clone create a separate local checkout of the publishing branch.
+GitHub Pages serves the root of `gh-pages`. The TypeScript source is on `main`. Run `npm run check` first. Create a separate checkout of the publishing branch once per clone.
 
 ```sh
 git clone --branch gh-pages --single-branch https://github.com/ValiHar/Walker-Lab.git .cache/pages
@@ -139,7 +179,14 @@ git -C .cache/pages commit -m "Publish Walker Lab"
 git -C .cache/pages push origin gh-pages
 ```
 
-After [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) finishes, verify the site with `npm run test:browser -- https://valihar.github.io/Walker-Lab/`.
+Once [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) finishes publishing, verify the build.
+
+```sh
+npm run test:browser -- https://valihar.github.io/Walker-Lab/
+npm run test:cache -- https://valihar.github.io/Walker-Lab/
+```
+
+</details>
 
 ## Credits
 
