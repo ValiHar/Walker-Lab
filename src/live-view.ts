@@ -1,5 +1,5 @@
 import type { Body, Catalogue } from './catalog.ts';
-import { cacheAge, download, feedUrl, sources, type Group } from './feed.ts';
+import { cacheAge, loadFeed, feedFormat, sources, type Group } from './feed.ts';
 import { $, number } from './layout.ts';
 import { icon } from './icons.ts';
 import { coordinates, length, R, validateShell, type Shell, type Vec } from './orbit.ts';
@@ -17,8 +17,6 @@ const age = (n: number) => {
       ? Math.floor(hours * 60) + ' min old'
       : number(hours) + ' h old';
 };
-const feedFormat = (group: Group) =>
-  group === 'Iridium NEXT' || group === 'Space stations' ? 'tle' : 'json';
 const warning = (s: string) => `<p class="lost">${escape(s)}</p>`;
 const list = (id: string, label: string, items: string[], index: number) =>
   `<div class="select"><select id="${id}" aria-label="${label}">${items.map((name, i) => `<option value="${i}" ${i === index ? 'selected' : ''}>${escape(name)}</option>`).join('')}</select>${icon('down', 15)}</div>`;
@@ -28,6 +26,8 @@ export class LiveView {
   private api?: typeof import('./catalog.ts');
   private set?: Catalogue;
   private fetched = 0;
+  private source = '';
+  private saved = false;
   private refreshAfter = Infinity;
   private feed = 'GPS';
   private token = 0;
@@ -89,7 +89,10 @@ export class LiveView {
     $('#now').onclick = () => this.now();
     if (!this.set || (this.feed !== 'Local file' && Date.now() - this.fetched >= cacheAge))
       void this.load(this.feed === 'Local file' ? 'GPS' : this.feed);
-    else this.refresh();
+    else {
+      if (this.feed !== 'Local file') this.source = 'Memory cache';
+      this.refresh();
+    }
     this.draw();
   }
 
@@ -117,17 +120,23 @@ export class LiveView {
       if (token !== this.token) return;
       this.panel();
       const group = name as Group;
-      const format = feedFormat(group);
       if (file && file.size > 15000000) throw Error('Choose a file up to 15 MB.');
       const data = file
-        ? { raw: await file.text(), fetched: Date.now(), warning: '' }
-        : await download(group, feedUrl(sources[group], format));
+        ? {
+            catalogue: this.api.catalog(await file.text(), Date.now()),
+            fetched: Date.now(),
+            source: 'Local file',
+            saved: false,
+          }
+        : await loadFeed(group, this.api.catalog);
       if (token !== this.token) return;
       this.utc = Date.now();
-      this.set = this.api.catalog(data.raw, this.utc);
+      this.set = data.catalogue;
       this.fetched = data.fetched;
-      this.status = 'warning' in data && data.warning ? warning(String(data.warning)) : '';
-      if (!file && !this.status) this.refreshAfter = this.fetched + cacheAge;
+      this.source = data.source;
+      this.saved = data.saved;
+      this.status = '';
+      if (!file) this.refreshAfter = this.fetched + cacheAge;
       const first = this.set.bands[0].members;
       this.selected = first.reduce((a, b) =>
         a.point[0] / length(a.point) > b.point[0] / length(b.point) ? a : b,
@@ -151,15 +160,16 @@ export class LiveView {
     const token = this.token;
     const group = this.feed as Group;
     try {
-      const data = await download(group, feedUrl(sources[group], feedFormat(group)));
+      const data = await loadFeed(group, this.api.catalog, false);
       if (this.token !== token) return;
-      if ('warning' in data && data.warning) throw Error(String(data.warning));
-      const next = this.api.catalog(data.raw, Date.now());
+      const next = data.catalogue;
       if (this.sensitivity !== 1) next.bands = this.api.infer(next.bodies, this.sensitivity);
       const oldId = this.selected?.id;
       this.set = next;
       this.selected = next.bodies.find((b) => b.id === oldId) ?? next.bands[0].members[0];
       this.fetched = data.fetched;
+      this.source = data.source;
+      this.saved = data.saved;
       this.refreshAfter = data.fetched + cacheAge;
       this.status = '';
     } catch (error) {
@@ -179,7 +189,7 @@ export class LiveView {
     const source =
       this.feed === 'Local file'
         ? 'Local file'
-        : this.feed === 'Iridium NEXT' || this.feed === 'Space stations'
+        : feedFormat(this.feed as Group) === 'tle'
           ? 'CelesTrak TLE'
           : 'CelesTrak GP JSON';
     $('#controls').innerHTML = `<div class="group"><div class="section-title">Orbit catalogue
@@ -218,7 +228,7 @@ export class LiveView {
           ${info('Element epoch', '<span id="live-age"></span>')}
           <label class="toggle"><span>Follow satellite</span><input id="follow" type="checkbox" ${this.lab.follow ? 'checked' : ''}><i></i></label>
         </div>
-        <div class="group"><p class="fineprint" id="catalog-age"></p><p class="fineprint">Estimated positions from orbital elements. Plane grouping is approximate.</p></div>`,
+        <div class="group"><div class="section-title"><span id="feed-source"></span><span id="feed-refresh"></span></div><p class="fineprint" id="catalog-age"></p><p class="fineprint">Estimated positions from orbital elements. Plane grouping is approximate.</p></div>`,
       );
       $('#scope').innerHTML =
         `<div class="segments" role="group" aria-label="Catalogue scope">${['All', 'Shell', 'Plane'].map((name, i) => `<button data-filter="${i}" aria-pressed="${this.scope === i}">${name}</button>`).join('')}</div>`;
@@ -395,11 +405,25 @@ export class LiveView {
       $('#live-height').textContent = current ? number(length(b.point) - R) + ' km' : 'Unavailable';
       $('#live-age').textContent = age(b.epoch);
       $('#live-age').classList.toggle('lost', Math.abs(Date.now() - b.epoch) > 72 * 3600000);
+      const local = this.feed === 'Local file';
+      const expired = Date.now() - this.fetched >= cacheAge;
+      $('#feed-source').textContent = local ? 'Imported file' : expired ? 'Stale cache' : this.source;
+      $('#feed-source').classList.toggle('lost', !local && expired);
+      $('#feed-refresh').textContent = local
+        ? 'On this device'
+        : this.status
+          ? 'Refresh failed'
+          : expired
+            ? this.paused
+              ? 'Refresh on resume'
+              : 'Refreshing…'
+            : 'Next check ' + utc(this.fetched + cacheAge).slice(11, 16) + ' UTC';
       $('#catalog-age').textContent =
-        (this.feed === 'Local file' ? 'Imported ' : 'Downloaded ') +
+        (local ? 'Imported ' : 'Fetched ') +
         utc(this.fetched) +
         ' UTC · ' +
-        age(this.fetched);
+        age(this.fetched) +
+        (this.saved || local ? '' : ' · Session only');
       $('#period').textContent = b.period.toFixed(1) + ' min';
     } else $('#period').textContent = '—';
     $('#sat-count').textContent = number(this.visible.length);

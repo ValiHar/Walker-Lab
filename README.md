@@ -44,6 +44,7 @@ npm run dev
 
 ```sh
 npm run test:browser -- http://localhost:5173/
+npm run test:cache -- http://localhost:5173/
 ```
 
 ## Simulation and data
@@ -94,7 +95,11 @@ The browser reads [CelesTrak GP elements](https://celestrak.org/NORAD/elements/)
 
 [Satellite.js](public/Satellite-LICENSE.txt) propagates the elements with SGP4 to the displayed UTC time. Positions update once per second. The controls pause, jump ten minutes or return to the present. The selected object's element age and feed download time are separate. Older elements, manoeuvres or an inaccurate device clock reduce accuracy. The positions are estimates without live telemetry or operator link data.
 
-The [browser cache](src/feed.ts) reuses each group for two hours in accordance with [CelesTrak's usage policy](https://celestrak.org/usage-policy.php). Persistent storage depends on browser permissions. An unsuccessful refresh shows the error and retains available cached elements. Automated browser tests use generated input to avoid polling public services.
+The [browser cache](src/feed.ts) stores validated public elements separately for each group for two hours, following [CelesTrak's usage policy](https://celestrak.org/usage-policy.php). The Live panel shows where the data came from and the next check time. Changing the clock, following a satellite and regrouping planes use local calculations. Imported files are never saved in the public feed cache.
+
+- **Memory cache** reuses elements in the open page. **Browser cache** also works after reloads when browser storage is available. Tabs in the same browser profile and storage partition use [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) where supported to coordinate downloads.
+- **Stale cache** keeps old elements visible while the active Live view checks for updates. Invalid catalogues and HTTP errors leave the last usable copy intact. A failed refresh displays a warning and stops automatic retries.
+- Each device or browser profile maintains its own cache. Clearing site data removes it. Automated browser tests use generated input to avoid polling public services.
 
 [Inference](src/catalog.ts) groups mean altitudes and inclinations at a common epoch. Within each band, it starts after the widest empty angular gap and clusters right ascensions of the ascending node (RAAN) on a circle. The inspector exposes tolerances and counts small clusters separately. Delta-like and Star-like labels are hints from inclination and angular span. Transfer orbits, drift, sparse coverage and unequal populations can distort them. The editor uses supported plane count and median population as a draft. F starts at zero because spacing alone does not determine phasing. Simulated links and routes apply only to the editable model.
 
