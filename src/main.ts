@@ -1,7 +1,10 @@
 import './style.css';
 import { sources, type Group } from './feed.ts';
 import { LiveView } from './live-view.ts';
-import { comparison, itineraryHTML, linkInfo, linkOptions, routeOptions, tripInfo } from './inspection.ts';
+import { comparison, itineraryHTML, linkInfo, linkOptions, tripInfo } from './inspection.ts';
+import { traceProfiles } from './policy.ts';
+import { inspectOrbit } from './sweep.ts';
+import { editRoute } from './route-editor.ts';
 import type { Algorithm } from './routing.ts';
 import type { Mesh } from './network.ts';
 import { validateShell } from './orbit.ts';
@@ -84,10 +87,12 @@ function showPanel(shown: boolean) {
 function changePanel() {
   const index = views.indexOf(lab.mode);
   $('#panel-title').innerHTML =
-    icon((['controls', 'signal', 'orbit', 'signal', 'satellite'] as Icon[])[index]) + panelLabels[index];
+    icon((['cube', 'signal', 'orbit', 'signal', 'satellite'] as Icon[])[index]) +
+    (lab.observing ? 'Live catalogue' : '');
+  $('#view-choice').hidden = lab.observing;
+  input('sim-view').value = lab.view;
+  $('#panel').setAttribute('aria-label', lab.observing ? 'Live controls' : 'Simulation controls');
   $('#expand span').textContent = panelLabels[index];
-  $('#entry').hidden = index !== 0;
-  write('entry', lab.numbers ? 'Sliders' : 'Enter values');
   main.dataset.view = String(index);
   $('#controls').innerHTML = controlsHTML(lab);
   $('#controls').querySelectorAll<HTMLInputElement>('input[type=range]').forEach(fill);
@@ -117,9 +122,9 @@ function showLegend() {
   $('#legend').innerHTML = entries.map((e) => '<span>' + e + '</span>').join('');
 }
 function updateUI() {
-  document
-    .querySelectorAll<HTMLElement>('[data-view]')
-    .forEach((el, i) => pressed(el, views[i] === lab.mode));
+  pressed($('#simulation'), !lab.observing);
+  pressed($('#live'), lab.observing);
+  pressed($('#labels'), lab.layers.labels);
   changePanel();
   $('#transport').hidden = lab.observing;
   $('#live-dock').hidden = !lab.observing;
@@ -132,14 +137,13 @@ function updateUI() {
   }
   showScope();
   showLegend();
-  pressed($('#labels'), lab.layers.labels);
   const speeds = lab.replay ? [0.25, 0.5, 1, 2, 4] : [1, 10, 30, 60, 120, 300, 600];
   const rate = lab.replay ? lab.packetRate : lab.rate;
   $('#speed').innerHTML = speeds
     .map((v) => `<option value="${v}" ${rate === v ? 'selected' : ''}>${v}×</option>`)
     .join('');
   $('#seek').setAttribute('aria-label', lab.replay ? 'Packet progress' : 'Orbit time');
-  $('#find').title = lab.routing ? 'Find a satellite in Constellation' : 'Find satellite';
+  $('#find').title = lab.routing ? 'Find a satellite in Overview' : 'Find satellite';
   draw();
 }
 function updateStatus(f: Frame) {
@@ -219,7 +223,7 @@ function setMode(index: number) {
   if (lab.routing || lab.flight || leavingTracking) viewer.preset(23, 13);
   if (lab.flight) viewer.focus(position(lab.shell, lab.selected, lab.time));
   if (lab.routing || lab.flight || leavingTracking)
-    cameraName(lab.routing ? 'Tracking' : lab.flight ? 'Selected' : 'Perspective');
+    cameraName(lab.follow ? 'Tracking' : lab.flight ? 'Selected' : 'Perspective');
   $('#panel').scrollTop = 0;
   updateUI();
 }
@@ -279,7 +283,11 @@ function step(dir: number) {
       dir === 1
         ? (targets.find((x) => x > lab.packetProgress + 1e-6) ?? 1)
         : (targets.reverse().find((x) => x < lab.packetProgress - 1e-6) ?? 0);
-  } else lab.time = Math.max(0, lab.time + dir * (lab.mode === 'Laser links' || lab.rerouting ? 1 : 60));
+  } else
+    lab.time = Math.max(
+      0,
+      lab.time + dir * (lab.mode === 'Laser links' || (lab.routing && lab.rerouting) ? 1 : 60),
+    );
   draw();
 }
 function fit() {
@@ -340,7 +348,7 @@ function changeRange(target: HTMLInputElement) {
 function option(key: string, value: string) {
   switch (key) {
     case 'playback':
-      lab.rerouting = value === 'Live routes';
+      lab.rerouting = value === 'Moving mesh';
       lab.follow = !lab.rerouting;
       if (lab.rerouting) viewer.preset(23, 13);
       cameraName(lab.follow ? 'Tracking' : 'Perspective');
@@ -394,6 +402,9 @@ function select(target: HTMLSelectElement) {
   const key = target.id,
     v = target.value;
   switch (key) {
+    case 'sim-view':
+      setMode(target.selectedIndex);
+      break;
     case 'algorithm':
       selectAlgorithm(v as Algorithm);
       break;
@@ -420,7 +431,7 @@ function select(target: HTMLSelectElement) {
     case 'preset':
       if (v === 'Custom') {
         lab.numbers = true;
-        changePanel();
+        updateUI();
       } else loadPreset(v);
       break;
     case 'speed':
@@ -531,21 +542,6 @@ function submitForm(form: HTMLFormElement) {
       return invalid('Acquisition must be at least zero and shorter than one interval.');
     Object.assign(lab.settings, { interval, acquisition });
     dialog.close();
-  } else if (form.id === 'policy-form') {
-    const count = value('count'),
-      radius = value('radius'),
-      limit = value('limit'),
-      uncertainty = value('uncertainty'),
-      time = value('departure');
-    if (!(time >= 0 && time <= 1e9)) return invalid('Use 0 to 1,000,000,000 seconds for departure.');
-    if (!valid(count, 1, 50)) return invalid('Trace takes 1 to 50 intermediate targets.');
-    if (!(radius > 0 && radius <= 500)) return invalid('Use a positive transit radius up to 500%.');
-    if (!(uncertainty >= 0 && uncertainty <= 50)) return invalid('Egress radius must be 0 to 50%.');
-    if (!valid(limit, 1, 512)) return invalid('Enter a whole number from 1 to 512 for the hop limit.');
-    lab.policy = { count, radius, uncertainty, limit };
-    lab.time = time;
-    lab.showCheckpoints = input('checkpoints').checked;
-    dialog.close();
   }
   lab.invalidate();
   updateUI();
@@ -620,15 +616,28 @@ const actions: Record<string, () => void> = {
   collapse: () => showPanel(false),
   shade: () => showPanel(false),
   example: restartExample,
+  simulation: () => setMode(views.indexOf(lab.view)),
+  live: () => setMode(4),
+  configure: () => {
+    lab.editing = !lab.editing;
+    updateUI();
+    $('#panel').scrollTop = 0;
+  },
   entry: () => {
     lab.numbers = !lab.numbers;
-    changePanel();
+    updateUI();
     $('#panel').scrollTop = 0;
   },
   watch,
   timing: () => showDialog(linkOptions(lab)),
-  options: () => showDialog(routeOptions(lab)),
+  options: () => editRoute(lab, showDialog, updateUI),
   compare: () => showDialog(comparison(lab)),
+  sweep: () =>
+    void inspectOrbit(lab, showDialog, () => {
+      cameraName('Tracking');
+      updateUI();
+      if (mobile.matches) showPanel(false);
+    }),
   itinerary,
   swap: () => {
     [lab.from, lab.to] = [lab.to, lab.from];
@@ -661,9 +670,12 @@ document.addEventListener('click', (e) => {
   const btn = target.closest('button');
   if (!btn) return;
   const data = btn.dataset;
-  if (data.view !== undefined) setMode(+data.view);
-  else if (data.option) option(data.option, btn.textContent!);
-  else if (data.algorithm) {
+  if (data.option) option(data.option, btn.textContent!);
+  else if (data.profile !== undefined) {
+    dialog.close();
+    lab.policy = { ...traceProfiles[+data.profile].policy };
+    selectAlgorithm('Trace');
+  } else if (data.algorithm) {
     dialog.close();
     selectAlgorithm(data.algorithm as Algorithm);
   } else if (data.pick !== undefined) {
@@ -686,16 +698,18 @@ document.addEventListener('click', (e) => {
   else actions[btn.id]?.();
 });
 document.addEventListener('input', (e) => {
-  if (e.target instanceof HTMLInputElement && e.target.type === 'range') changeRange(e.target);
+  if (e.target instanceof HTMLInputElement && e.target.type === 'range' && !dialog.open)
+    changeRange(e.target);
 });
 document.addEventListener('change', (e) => {
+  if ((e.target as HTMLElement).closest('#policy-form')) return;
   if (e.target instanceof HTMLInputElement && e.target.type === 'checkbox') toggle(e.target);
   if (e.target instanceof HTMLSelectElement) select(e.target);
 });
 for (const event of ['pointerover', 'focusin']) {
   $('#controls').addEventListener(event, (e) => {
     const hint = (e.target as HTMLElement).closest<HTMLElement>('[data-hint]')?.dataset.hint;
-    if (hint && lab.mode === 'Constellation') write('tip', tip(hint, lab));
+    if (hint && $('#tip')) write('tip', tip(hint, lab));
   });
 }
 document.onkeydown = (e) => {
@@ -732,12 +746,22 @@ function openLink() {
     if (!lab.observing) setMode(4);
   } else if (view === 'thesis' || view === 'handover') {
     const thesis = view === 'thesis';
+    if (lab.observing) lab.setMode(lab.view);
     lab.load(thesis ? 'Thesis Delta' : 'Classroom Delta');
     lab.pathOnly = thesis;
+    if (thesis && feed === 'santiago') lab.to = 'Santiago';
     setMode(thesis ? 3 : 1);
     if (!thesis) watch();
-    else updateUI();
-    history.replaceState(null, '', '#' + view);
+    else {
+      updateUI();
+      if (feed === 'edit') editRoute(lab, showDialog, updateUI);
+      if (feed === 'santiago') actions.sweep();
+    }
+    history.replaceState(
+      null,
+      '',
+      '#' + view + (thesis && ['edit', 'santiago'].includes(feed) ? '/' + feed : ''),
+    );
   }
 }
 window.addEventListener('hashchange', openLink);

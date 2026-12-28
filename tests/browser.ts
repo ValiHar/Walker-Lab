@@ -20,6 +20,10 @@ try {
   const read = (id: string) => page.locator('#' + id).innerText();
   const click = (id: string) => page.locator('#' + id).click();
   const choose = (text: string) => page.getByRole('button', { name: text, exact: true }).click();
+  const view = async (value: string) => {
+    await page.selectOption('#sim-view', { value });
+    assert.equal(await page.inputValue('#sim-view'), value);
+  };
   const slide = async (id: string, value: number) => {
     await page.locator('#' + id).evaluate((element, n) => {
       const range = element as HTMLInputElement;
@@ -50,16 +54,16 @@ try {
   });
   await page.goto(url, { waitUntil: 'networkidle', timeout: 45000 });
   assert.deepEqual(errors, []);
+  assert.deepEqual(await page.locator('header nav button').allInnerTexts(), ['Simulation', 'Live']);
   assert.equal(await read('sat-count'), '192');
   assert.match(await read('notation'), /192\/12\/3/);
   assert.ok(
     await page.locator('canvas').evaluate((canvas) => !!(canvas as HTMLCanvasElement).getContext('webgl2')),
   );
-  assert.ok(
-    await page.evaluate(() =>
-      ['earth.jpg', 'night.jpg'].every((file) =>
-        performance.getEntriesByType('resource').some((r) => r.name.endsWith(file)),
-      ),
+  // On a cold Pages visit these images can still be in flight.
+  await page.waitForFunction(() =>
+    ['earth.jpg', 'night.jpg'].every((file) =>
+      performance.getEntriesByType('resource').some((r) => r.name.endsWith(file)),
     ),
   );
   await page.screenshot({ path: 'test-results/constellation.png' });
@@ -99,19 +103,19 @@ try {
   await click('camera');
   await choose('North Pole');
   await click('fit');
-  await choose('Laser links');
+  await view('Laser links');
   assert.equal(await read('active'), '384');
   await page.locator('label.toggle').filter({ hasText: 'Cross-plane' }).click();
   assert.equal(await read('active'), '192');
   await slide('range', 500);
   assert.equal(await read('active'), '0');
-  await choose('Packet route');
+  await view('Packet route');
   assert.match(await read('trip'), /No route/);
   assert.ok(await page.isDisabled('#play'));
   await click('example');
   await choose('Route only');
   assert.equal(await read('sat-count'), '6 / 192');
-  assert.match(await read('trip'), /66.71 ms/);
+  assert.match(await read('trip'), /66.69 ms/);
   await click('forward');
   assert.match(await read('trip'), /Hop 2/);
   await click('back');
@@ -128,7 +132,7 @@ try {
   await click('swap');
   assert.equal(await page.inputValue('#from'), 'Sydney');
   await page.selectOption('#algorithm', 'Hops');
-  await choose('Flight paths');
+  await view('Flight paths');
   await page.locator('.toggle').filter({ hasText: 'Follow satellite' }).click();
   await slide('revolutions', 3);
   const before = await read('longitude');
@@ -140,9 +144,9 @@ try {
   await click('closer');
   await click('farther');
   await page.screenshot({ path: 'test-results/flight.png' });
-  await choose('Constellation');
+  await view('Constellation');
   await page.selectOption('#preset', 'Classroom Delta');
-  await choose('Laser links');
+  await view('Laser links');
   await click('timing');
   await page.fill('#acquisition', '10');
   await choose('Apply timing');
@@ -157,9 +161,9 @@ try {
   await click('forward');
   assert.match(await read('handover'), /Connected/);
   await page.selectOption('#mesh', 'Adaptive peers');
-  await choose('Constellation');
+  await view('Constellation');
   await page.selectOption('#preset', 'Thesis Delta');
-  await choose('Packet route');
+  await view('Packet route');
   assert.equal(await page.inputValue('#algorithm'), 'Trace');
   assert.equal(await page.inputValue('#elevation'), '25');
   await click('compare');
@@ -168,9 +172,29 @@ try {
   await page.locator('[data-algorithm=Greedy]').click();
   assert.equal(await page.inputValue('#algorithm'), 'Greedy');
   assert.match(await read('trip'), /17/);
+  await page.selectOption('#to', 'Santiago');
+  await click('compare');
+  await click('sweep');
+  await page.waitForSelector('#samples');
+  assert.match(await page.locator('[data-run="2"]').innerText(), /38\/48 delivered/);
+  assert.match(await page.locator('[data-run="3"]').innerText(), /48\/48 delivered/);
+  await click('next-failure');
+  assert.match(await read('sample-label'), /Departure 8 /);
+  await page.screenshot({ path: 'test-results/sweep.png' });
+  await page.locator('[data-run="2"]').click();
+  assert.match(await read('trip'), /hop limit/);
+  await click('compare');
+  await page.locator('[data-profile="1"]').click();
+  assert.doesNotMatch(await read('trip'), /Drop/);
+  await page.selectOption('#to', 'Sydney');
+  await click('options');
+  await page.fill('#departure', '0');
+  await choose('Recompute route');
+  await click('compare');
+  await page.locator('[data-profile="0"]').click();
   await page.selectOption('#algorithm', 'DisCoRoute');
   assert.match(await read('trip'), /Nearest/);
-  await choose('Live routes');
+  await choose('Moving mesh');
   const departure = await read('departure-time');
   await click('forward');
   assert.notEqual(await read('departure-time'), departure);
@@ -181,8 +205,55 @@ try {
   await page.screenshot({ path: 'test-results/trace.png' });
   await click('itinerary');
   assert.match(await read('stops'), /Ranked/);
+  assert.match(await read('stops'), /nadir/);
   await click('close');
   await click('options');
+  await page.fill('#departure', '0');
+  await page.screenshot({ path: 'test-results/gcr.png' });
+  await page.selectOption('#downlinks', 'nearest');
+  assert.match(await read('route-preview'), /Dropped/);
+  await page.selectOption('#recovery', 'flood');
+  assert.match(await read('route-preview'), /17 hops/);
+  await choose('Recompute route');
+  await click('itinerary');
+  assert.match(await read('stops'), /Restricted flood/);
+  await click('close');
+  await click('options');
+  await page.selectOption('#downlinks', 'all');
+  await page.fill('#count', '3');
+  await page.selectOption('#placement', 'manual');
+  assert.equal(await page.locator('[data-waypoint]').count(), 3);
+  const firstLat = '[data-waypoint="0"] [data-value=lat]';
+  const original = await page.inputValue(firstLat);
+  await page.locator('[data-waypoint="0"] [data-edit=down]').click();
+  assert.notEqual(await page.inputValue(firstLat), original);
+  await page.locator('[data-waypoint="1"] [data-edit=up]').click();
+  assert.equal(await page.inputValue(firstLat), original);
+  await click('add-target');
+  await page.locator('[data-waypoint="3"] [data-edit=remove]').click();
+  await page.fill(firstLat, '91');
+  await choose('Recompute route');
+  assert.match(await page.locator('#policy-form .invalid').innerText(), /latitude/);
+  await page.fill(firstLat, '78');
+  await page.fill('[data-waypoint="0"] [data-value=km]', '111');
+  assert.match(await read('route-preview'), /beyond latitude/);
+  await page.selectOption('#access', 'either');
+  await page.fill('#penalty-plane', '54');
+  await page.fill('#weight', '30');
+  await page.screenshot({ path: 'test-results/custom.png' });
+  await choose('Recompute route');
+  assert.match(await read('trip'), /111 km/);
+  await click('options');
+  assert.equal(await page.inputValue('#access'), 'either');
+  assert.equal(await page.inputValue('#weight'), '30');
+  assert.equal(await page.inputValue(firstLat), '78');
+  await click('close');
+  await click('compare');
+  assert.equal(await page.locator('[data-profile]').count(), 3);
+  await page.locator('[data-profile="0"]').click();
+  await click('options');
+  assert.equal(await page.inputValue('#access'), 'quadrant');
+  assert.equal(await page.inputValue('#radius'), '80');
   await page.fill('#count', '5');
   await page.fill('#limit', '1');
   await page.fill('#departure', '10');
@@ -194,6 +265,30 @@ try {
   await choose('Live');
   await page.waitForSelector('#live-age');
   assert.equal(await read('sat-count'), '6');
+  assert.ok(await page.locator('#sim-view').isHidden());
+  await choose('Simulation');
+  assert.equal(await page.inputValue('#sim-view'), 'Packet route');
+  assert.match(await read('trip'), /Packet dropped/);
+  assert.equal(await page.inputValue('#seek'), '1');
+  await view('Laser links');
+  assert.equal(await page.inputValue('#mesh'), 'Thesis mesh');
+  await view('Flight paths');
+  await click('configure');
+  await click('entry');
+  await page.fill('#altitude', '548.25');
+  await choose('Apply constellation');
+  assert.equal(await page.inputValue('#sim-view'), 'Flight paths');
+  await click('configure');
+  await view('Packet route');
+  assert.match(await read('controls'), /548.25 km/);
+  assert.equal(await page.inputValue('#algorithm'), 'Trace');
+  await click('options');
+  assert.equal(await page.inputValue('#limit'), '1');
+  assert.equal(await page.inputValue('#departure'), '10');
+  await click('close');
+  await choose('Live');
+  await page.waitForSelector('#live-age');
+  assert.equal(calls, 1);
   await choose('Plane');
   assert.equal(await read('sat-count'), '2');
   await click('utc-forward');
@@ -226,15 +321,21 @@ try {
   await page.waitForSelector('#live-age');
   assert.equal(await read('live-find'), 'DEMO A');
   await page.setViewportSize({ width: 390, height: 844 });
-  await choose('Constellation');
+  await choose('Simulation');
   await click('expand');
   await page.selectOption('#preset', 'Near-polar Star');
   await click('collapse');
   assert.equal(await read('sat-count'), '66');
   await page.screenshot({ path: 'test-results/phone.png' });
-  await choose('Packet route');
   await click('expand');
+  await view('Packet route');
   assert.ok(await page.locator('#trip').isVisible());
+  await page.selectOption('#algorithm', 'Trace');
+  await click('options');
+  await page.selectOption('#placement', 'manual');
+  assert.ok(await page.locator('#dialog').evaluate((e) => e.scrollWidth <= e.clientWidth));
+  await page.screenshot({ path: 'test-results/phone-editor.png' });
+  await click('close');
   await click('collapse');
   for (const size of [
     { width: 360, height: 720 },
@@ -251,6 +352,14 @@ try {
       );
     }
   }
+  await page.goto(url + '#thesis/santiago');
+  await page.waitForSelector('#samples');
+  assert.match(await page.locator('[data-run="2"]').innerText(), /38\/48 delivered/);
+  await click('close');
+  await page.goto(url + '#thesis/edit');
+  await page.waitForSelector('#policy-form');
+  assert.equal(await page.inputValue('#radius'), '80');
+  await click('close');
   assert.deepEqual(errors, []);
   console.log('Passed desktop, tablet and phone checks at ' + url);
 } finally {

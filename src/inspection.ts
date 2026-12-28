@@ -1,6 +1,7 @@
 import type { Frame, Lab } from './state.ts';
 import { algorithms, type Algorithm, type Route } from './routing.ts';
 import { footprint } from './geographic.ts';
+import { downlinkRules, placements, traceProfiles } from './policy.ts';
 import { clock, field, number } from './layout.ts';
 import { satelliteName } from './orbit.ts';
 import { icon } from './icons.ts';
@@ -59,28 +60,15 @@ export function linkOptions(lab: Lab) {
   <p>Handovers count terminals that replace one peer with another in a single update. Next handover prioritizes the selected satellite, then finds another changing terminal. Timing changes also apply to packet routes.</p>`;
 }
 
-export function routeOptions(lab: Lab) {
-  const { count, radius, uncertainty, limit } = lab.policy;
-  const coverage = footprint(lab.shell, lab.elevation);
-  return `<h2>Routing settings</h2>
-  <p>At departure, all algorithms use the same positions and connected links. Change the time to test another snapshot.</p>
-  <form id="policy-form" class="fields">
-    ${field('departure', 'Departure (s)', +lab.time.toFixed(3))}
-    <h3>Geographic checkpoints</h3>
-    <p>The footprint radius is ${number(coverage)} km at ${lab.elevation}° elevation. Trace places intermediate targets on the shortest arc, limited to reachable latitudes. Greedy uses the destination alone.</p>
-    ${field('count', 'Trace targets', count)}
-    ${field('radius', 'Transit radius (%)', radius)}
-    ${field('uncertainty', 'Egress radius (%)', uncertainty)}
-    ${field('limit', 'ISL hop limit', limit)}
-    <p>Both radii are percentages of the footprint. A larger transit radius makes a target easier to reach. A larger egress area must fit entirely inside the footprint.</p>
-    <label>Show checkpoint rings<input type="checkbox" id="checkpoints" ${lab.showCheckpoints ? 'checked' : ''}></label>
-    <p class="invalid" role="alert"></p>
-    <button class="primary">Recompute route</button>
-  </form>`;
-}
-
 export function comparison(lab: Lab) {
   const f = lab.frame();
+  const profiles = traceProfiles
+    .map(({ label, policy }, i) => {
+      const p = lab.plan(f, 'Trace', policy);
+      const warning = p.error || p.drop;
+      return `<button data-profile="${i}"><span>${label}</span>${warning ? `<small class="lost">${warning}</small>` : `<b>${p.stops.length - 1}</b><b>${number(Math.round(p.km))}</b><b>${p.ms.toFixed(2)}</b>`}</button>`;
+    })
+    .join('');
   const rows = (Object.keys(algorithms) as Algorithm[])
     .map((id) => {
       const route = lab.plan(f, id);
@@ -90,11 +78,14 @@ export function comparison(lab: Lab) {
     ${reason ? `<small class="lost">${route.drop ? 'Dropped · ' : ''}${reason}</small>` : ''}</button>`;
     })
     .join('');
-  return `<h2>Compare algorithms</h2><p>${lab.from} → ${lab.to} · ${clock(lab.time)}<br>${number(f.network.length)} active ISLs · ${lab.elevation}° elevation</p>
-  <div id="comparison"><div><span>Choose a route</span><b>Hops</b><b>km</b><b>ms</b></div>${rows}</div>
+  return `<h2>Compare algorithms</h2><p>${lab.from} → ${lab.to} · ${clock(lab.time)}<br>${number(f.network.length)} active ISLs · ${lab.elevation}° elevation · ${downlinkRules[lab.downlinks]} downlinks</p>
+  <div id="comparison"><div><span>Choose a route</span><b>Hops</b><b>km</b><b>ms</b></div>${rows}
+    <div><span>Trace presets</span><b>Hops</b><b>km</b><b>ms</b></div>${profiles}</div>
+  <button class="primary" id="sweep">Compare GCR over one orbit ${icon('right', 13)}</button>
+  <p>Choose a preset to reset the GCR settings and run Trace with ten targets, exact egress and equal weights. The June rule reduces radii from the first latitude adjustment onwards.</p>
   <p>Hops include uplink and downlink. Delay counts propagation only. Select an algorithm to replay its result on the globe.</p>
   <h3>What each router knows</h3>
-  <p>Dijkstra and BFS use the full graph. Greedy and Trace rank local neighbours by surface distance to the active checkpoint. DisCoRoute uses Walker grid coordinates and flight direction to choose where to cross planes.</p>`;
+  <p>Dijkstra and BFS use the full graph. Greedy and Trace use local neighbours and divide target distance by status weight. DisCoRoute uses Walker grid coordinates and flight direction to choose where to cross planes.</p>`;
 }
 
 export function tripInfo(lab: Lab, f: Frame) {
@@ -114,6 +105,14 @@ export function tripInfo(lab: Lab, f: Frame) {
       : path.checkpoints[target].destination
         ? 'Egress'
         : `Target ${target + 1} / ${path.checkpoints.length - 1}`;
+  const checkpoint = target !== undefined ? path.checkpoints[target] : undefined;
+  const threshold = checkpoint?.destination
+    ? footprint(lab.shell, lab.elevation) - checkpoint.radius
+    : checkpoint?.radius;
+  const detail =
+    threshold === undefined
+      ? ''
+      : `<div class="reach">${decision.distance === undefined ? (lab.algorithm === 'Trace' ? placements[lab.policy.placement] : 'Destination only') : 'Nadir ' + number(Math.round(decision.distance)) + ' km'} · limit ${number(Math.round(threshold))} km</div>`;
   const heading = done
     ? path.drop
       ? 'Packet dropped'
@@ -121,6 +120,7 @@ export function tripInfo(lab: Lab, f: Frame) {
     : 'Hop ' + hop + ' of ' + (path.stops.length - 1);
   return `<div class="stat"><span>${number(Math.round(path.km))} km</span><b>${path.ms.toFixed(2)} ms</b></div>
   <div class="hop"><small>${heading}${goal ? ' · ' + goal : ''}</small><strong>${a.name} → ${b.name}</strong></div>
+  ${detail}
   ${path.drop ? `<p class="lost">Drop at ${path.stops.at(-1)!.name} · ${path.drop}</p>` : ''}
   <p>${decision?.reason ?? ''}</p>
   <button id="itinerary">Inspect all hops ${icon('right', 13)}</button>`;
@@ -142,15 +142,19 @@ export function itineraryHTML(lab: Lab, path: Route) {
             ' km radius' +
             (c.clipped ? ' · latitude adjusted' : '')
         : '';
+      const weighted = d?.candidates?.some((c) => c.weight !== 1);
       const choices = d?.candidates
         ?.slice(0, 5)
-        .map((x) => `${satelliteName(lab.shell, x.id)} (${Math.round(x.distance)} km)`)
+        .map(
+          (x) =>
+            `${satelliteName(lab.shell, x.id)} (${Math.round(x.distance)} km${weighted ? ' ÷ ' + number(x.weight) + ' = ' + number(Math.round(x.score)) : ''})`,
+        )
         .join(', ');
       return `<button data-hop="${stop.km / path.km}">
       <b>${i}. ${stop.name}</b><span>${((stop.km / path.km) * path.ms).toFixed(2)} ms</span>
-      ${goal ? `<small class="mint">${goal}</small>` : ''}
+      ${goal ? `<small class="mint">${goal}${d.distance === undefined ? '' : ' · nadir ' + number(Math.round(d.distance)) + ' km'}</small>` : ''}
       <small>${d?.reason ?? 'Delivered'}</small>
-      ${choices ? `<small>Ranked by target distance · ${choices}${d.candidates!.length > 5 ? '…' : ''}</small>` : ''}
+      ${choices ? `<small>Ranked by ${weighted ? 'distance ÷ weight' : 'target distance'} · ${choices}${d.candidates!.length > 5 ? '…' : ''}</small>` : ''}
       </button>`;
     })
     .join('');

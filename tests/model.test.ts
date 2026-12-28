@@ -108,7 +108,7 @@ test('Munich to Sydney visits real links and measures propagation on each segmen
   assert.equal(path.stops.length, 8);
   assert.deepEqual(packetAt(path, 0).at, stations.Munich);
   near(length(difference(packetAt(path, 1).at, stations.Sydney)), 0);
-  near(path.ms, 66.71, 0.01);
+  near(path.ms, 66.69, 0.01);
   near(path.ms, (path.km / C) * 1000);
   assert.ok(canSee(stations.Munich, path.stops[1].at, 10));
   assert.ok(canSee(stations.Sydney, path.stops.at(-2)!.at, 10));

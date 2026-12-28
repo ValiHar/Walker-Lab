@@ -11,8 +11,8 @@ import {
   type Vec,
 } from './orbit.ts';
 
-export type Policy = { count: number; radius: number; uncertainty: number; limit: number };
-export const defaultPolicy: Policy = { count: 10, radius: 150, uncertainty: 0, limit: 64 };
+import { latitudeLimit, type Policy } from './policy.ts';
+export { defaultPolicy, type Policy } from './policy.ts';
 export type Checkpoint = { at: Vec; radius: number; destination: boolean; clipped: boolean };
 const clamp = (x: number) => Math.min(1, Math.max(-1, x));
 export function arc(a: Vec, b: Vec) {
@@ -42,15 +42,23 @@ export function interpolate(a: Vec, b: Vec, t: number) {
 
 export function targets(s: Shell, from: Vec, to: Vec, elevation: number, policy: Policy, trace: boolean) {
   const coverage = footprint(s, elevation);
-  const bound = Math.min(s.inclination, 180 - s.inclination);
+  const bound = latitudeLimit(s) - (policy.placement === 'band' ? policy.margin : 0);
   const checkpoints: Checkpoint[] = [];
-  if (trace) {
+  if (trace && policy.placement === 'manual') {
+    for (const { latitude, longitude, km } of policy.via)
+      checkpoints.push({ at: surface(latitude, longitude), radius: km, destination: false, clipped: false });
+  } else if (trace) {
+    // The later simulator kept the smaller radius for all subsequent
+    // targets. Preserve that experiment, keeping southern targets south.
+    const june = policy.placement === 'june';
+    let radius = coverage * (june ? 1.5 : policy.radius / 100);
     for (let i = 1; i <= policy.count; i++) {
       const p = interpolate(from, to, i / (policy.count + 1));
       const { latitude, longitude } = coordinates(p);
-      const clipped = Math.abs(latitude) > bound;
+      const clipped = policy.placement !== 'arc' && Math.abs(latitude) > bound + 1e-10;
       const at = clipped ? surface(Math.sign(latitude) * bound, longitude) : p;
-      checkpoints.push({ at, clipped, radius: (coverage * policy.radius) / 100, destination: false });
+      if (june && clipped) radius = coverage;
+      checkpoints.push({ at, clipped, radius, destination: false });
     }
   }
   checkpoints.push({
@@ -69,10 +77,82 @@ export function reached(point: Vec, checkpoint: Checkpoint, coverage: number) {
     : distance <= checkpoint.radius + 1e-7;
 }
 
-export type Decision = { reason: string; target?: number; candidates?: { id: number; distance: number }[] };
+export type Candidate = { id: number; distance: number; weight: number; score: number };
+export type Decision = {
+  reason: string;
+  target?: number;
+  distance?: number;
+  cleared?: number;
+  candidates?: Candidate[];
+  flood?: boolean;
+};
 export type Forwarding = { ids: number[]; decisions: Decision[]; drop: string; checkpoints: Checkpoint[] };
 
-// Thesis Algorithms 2–6, single shell and equal status weights. Only the
+// Thesis section 4.3.5. Process copies in hop order. A relay accepts the first
+// non-looping copy only, so a failed ground link cannot cause an exponential
+// search. Return the first successful branch for playback.
+function recover(nodes: Vec[], graph: number[][], path: Forwarding, budget: number, coverage: number) {
+  const dst = nodes.length - 1,
+    start = path.ids.at(-1)!;
+  const target = path.checkpoints.length - 1,
+    goal = path.checkpoints[target];
+  const distance = (id: number) => arc(nodes[id], goal.at);
+  const accepted = new Set<number>();
+  const queue = [[start]];
+  let limited = false;
+  for (const branch of queue) {
+    const id = branch.at(-1)!;
+    if (accepted.has(id)) continue;
+    // A cross-link to an earlier sender (other than the immediate
+    // predecessor) means this copy would revisit a flooded neighbourhood.
+    const visited = new Set(branch.slice(0, -2));
+    if (graph[id].some((peer) => visited.has(peer))) continue;
+    accepted.add(id);
+    if (graph[id].includes(dst)) {
+      for (const [i, relay] of branch.entries()) {
+        path.decisions.push({
+          target,
+          distance: distance(relay),
+          flood: true,
+          reason:
+            i === branch.length - 1
+              ? 'Flood copy found an operational downlink.'
+              : i === 0
+                ? 'Downlink unavailable. Restricted flood reached ' +
+                  accepted.size +
+                  ' satellites. Following the first successful branch.'
+                : 'Restricted flood. Forward a copy towards the egress area.',
+        });
+      }
+      path.ids.push(...branch.slice(1), dst);
+      return;
+    }
+    if (branch.length - 1 >= budget) {
+      limited = true;
+      continue;
+    }
+    const inside = reached(nodes[id], goal, coverage);
+    const here = distance(id);
+    for (const peer of graph[id]) {
+      if (peer >= dst - 1 || accepted.has(peer)) continue;
+      if (inside || distance(peer) < here) queue.push([...branch, peer]);
+    }
+  }
+  path.drop =
+    'Restricted flood ' +
+    (limited ? 'reached the hop limit' : 'found no downlink') +
+    ' after checking ' +
+    accepted.size +
+    ' satellites.';
+  path.decisions.push({ target, flood: true, distance: distance(start), reason: path.drop });
+}
+
+function candidate(id: number, distance: number, weight = 1): Candidate {
+  return { id, distance, weight, score: distance / weight };
+}
+const rank = (a: Candidate, b: Candidate) => a.score - b.score || a.id - b.id;
+
+// Thesis Algorithms 2–7, single shell. Only the
 // forwarding satellite's live neighbours enter a local forwarding decision.
 export function geographic(
   s: Shell,
@@ -91,20 +171,24 @@ export function geographic(
     end = coordinates(nodes[dst]);
   const dx = ((end.longitude - origin.longitude + 540) % 360) - 180;
   const angle = Math.atan2(end.latitude - origin.latitude, dx);
-  const preferUp = (angle >= 0 && angle < Math.PI / 2) || angle < -Math.PI / 2;
+  const quadrant = (angle >= 0 && angle < Math.PI / 2) || angle < -Math.PI / 2;
+  const preferUp = policy.access === 'quadrant' ? quadrant : policy.access === 'ascending';
+  const any = policy.access === 'either' || latitudeLimit(s) === 0;
   const direction = preferUp ? 'ascending' : 'descending';
-  const preferred = graph[src].filter((i) => ascending(s, i, time) === preferUp);
+  const preferred = any ? [] : graph[src].filter((i) => ascending(s, i, time) === preferUp);
   const candidates = (preferred.length ? preferred : graph[src])
-    .map((id) => ({ id, distance: arc(nodes[id], checkpoints[0].at) }))
-    .sort((a, b) => a.distance - b.distance || a.id - b.id);
+    .map((id) => candidate(id, arc(nodes[id], checkpoints[0].at)))
+    .sort(rank);
   const ids = [src, candidates[0].id];
   const decisions: Decision[] = [
     {
       target: 0,
       candidates,
-      reason: preferred.length
-        ? 'Nearest ' + direction + ' access to the first target.'
-        : 'No ' + direction + ' access. Using the nearest other track.',
+      reason: any
+        ? 'Closest visible satellite to the first target.'
+        : preferred.length
+          ? 'Nearest ' + direction + ' access to the first target.'
+          : 'No ' + direction + ' access. Using the nearest other track.',
     },
   ];
   const path: Forwarding = { ids, decisions, drop: '', checkpoints };
@@ -120,31 +204,55 @@ export function geographic(
       active > start
         ? 'Cleared ' + (active - start) + ' checkpoint' + (active - start === 1 ? '' : 's') + '. '
         : '';
-    if (target.destination && reached(nodes[id], target, coverage) && graph[id].includes(dst)) {
-      decisions.push({ target: active, reason: prefix + 'Egress area covered and downlink available.' });
-      ids.push(dst);
+    const distance = arc(nodes[id], target.at);
+    const visit = { target: active, distance, cleared: active - start };
+    const remaining = policy.limit - (ids.length - 2);
+    if (target.destination && reached(nodes[id], target, coverage)) {
+      if (graph[id].includes(dst)) {
+        decisions.push({ ...visit, reason: prefix + 'Egress area covered and downlink available.' });
+        ids.push(dst);
+      } else if (policy.recovery === 'flood') {
+        const first = decisions.length;
+        recover(nodes, graph, path, remaining, coverage);
+        decisions[first].cleared = visit.cleared;
+        decisions[first].reason = prefix + decisions[first].reason;
+      } else {
+        path.drop = 'Egress area covered but the downlink is unavailable.';
+        decisions.push({ ...visit, reason: prefix + path.drop });
+      }
       return path;
     }
     const state = [previous, id, active].join('/');
     const ranked = graph[id]
       .filter((i) => i < src && i !== previous)
-      .map((i) => ({ id: i, distance: arc(nodes[i], target.at) }))
-      .sort((a, b) => a.distance - b.distance || a.id - b.id);
+      .map((i) =>
+        candidate(
+          i,
+          arc(nodes[i], target.at),
+          Math.floor(i / s.slots) + 1 === policy.plane ? policy.weight / 100 : 1,
+        ),
+      )
+      .sort(rank);
     // Repeating this directed edge and checkpoint in a snapshot is an exact loop.
     if (seen.has(state))
       path.drop =
         'Forwarding loop at ' + (target.destination ? 'the destination' : 'checkpoint ' + (active + 1)) + '.';
-    else if (ids.length - 2 >= policy.limit) path.drop = 'Inter-satellite hop limit reached.';
+    else if (remaining <= 0) path.drop = 'Inter-satellite hop limit reached.';
     else if (!ranked.length) path.drop = 'No usable neighbour beyond the sender.';
     if (path.drop) {
-      decisions.push({ target: active, reason: path.drop, candidates: ranked });
+      decisions.push({ ...visit, reason: prefix + path.drop, candidates: ranked });
       return path;
     }
     seen.add(state);
     decisions.push({
-      target: active,
+      ...visit,
       candidates: ranked,
-      reason: prefix + 'Closest eligible neighbour, ' + Math.round(ranked[0].distance) + ' km from target.',
+      reason:
+        prefix +
+        (ranked.some((c) => c.weight < 1) ? 'Lowest weighted score, ' : 'Closest eligible neighbour, ') +
+        Math.round(ranked[0].distance) +
+        ' km from target.' +
+        (ranked[0].distance > distance + 1e-7 ? ' This hop moves away.' : ''),
     });
     ids.push(ranked[0].id);
   }

@@ -8,6 +8,7 @@ import {
   type Forwarding,
   type Policy,
 } from './geographic.ts';
+import { validatePolicy, type Downlinks } from './policy.ts';
 import { disco } from './discoroute.ts';
 
 export const C = 299792.458;
@@ -69,15 +70,13 @@ function topological(nodes: Vec[], graph: number[][], bfs: boolean): Forwarding 
   const ids: number[] = [];
   for (let i = dst; i >= 0; i = prev[i]) ids.push(i);
   ids.reverse();
-  const decisions = ids
-    .slice(0, -1)
-    .map((id) => ({
-      reason: bfs
-        ? 'Breadth-first search. ' + (cost[dst] - cost[id]) + ' links remaining on a minimum-hop path.'
-        : 'Dijkstra. ' +
-          Math.round(cost[dst] - cost[id]).toLocaleString('en-US') +
-          ' km remaining on the shortest path.',
-    }));
+  const decisions = ids.slice(0, -1).map((id) => ({
+    reason: bfs
+      ? 'Breadth-first search. ' + (cost[dst] - cost[id]) + ' links remaining on a minimum-hop path.'
+      : 'Dijkstra. ' +
+        Math.round(cost[dst] - cost[id]).toLocaleString('en-US') +
+        ' km remaining on the shortest path.',
+  }));
   return { ids, decisions, checkpoints: [], drop: '' };
 }
 
@@ -93,12 +92,16 @@ export function route(
   time = 0,
   policy: Policy = defaultPolicy,
   mesh: Mesh = 'Fixed offsets',
+  downlinks: Downlinks = 'all',
 ): Route {
   const src = points.length,
     dst = src + 1;
   const nodes = [...points, stations[from], stations[to]];
   const graph = nodes.map((): number[] => []);
-  for (const { a, b } of network) {
+  for (const { a, b, crossing } of network) {
+    // A fifth terminal can temporarily connect a grid pair whose reserved
+    // link is down. It is not a valid DisCoRoute grid edge.
+    if (crossing && algorithm === 'DisCoRoute') continue;
     graph[a].push(b);
     graph[b].push(a);
   }
@@ -111,27 +114,47 @@ export function route(
     checkpoints: [],
     drop: '',
   });
+  const local = algorithm === 'Greedy' || algorithm === 'Trace';
+  if (local) {
+    const invalid = validatePolicy(s, policy, algorithm === 'Trace');
+    if (invalid) return fail(invalid);
+  }
   for (const city of [src, dst]) {
+    const visible: number[] = [];
     for (let i = 0; i < src; i++) {
-      if (!canSee(nodes[city], nodes[i], elevation)) continue;
+      if (canSee(nodes[city], nodes[i], elevation)) visible.push(i);
+    }
+    if (city === dst && downlinks === 'none') visible.length = 0;
+    if (city === dst && downlinks === 'nearest' && visible.length > 1) {
+      const km = (i: number) => length(difference(nodes[dst], nodes[i]));
+      visible.splice(
+        0,
+        visible.length,
+        visible.reduce((a, b) => (km(a) <= km(b) ? a : b)),
+      );
+    }
+    // A GCR ingress only knows its own access links. Any delivery failure
+    // must emerge at a relay, even if the egress has no active downlink.
+    if (!visible.length && !(local && city === dst))
+      return fail(
+        city === dst && downlinks === 'none'
+          ? 'All downlinks are offline at ' + to + '.'
+          : 'No satellite above ' +
+              elevation +
+              '° at ' +
+              (city === src ? from : to) +
+              '. Advance the orbit or lower the elevation mask.',
+      );
+    for (const i of visible) {
       graph[city].push(i);
       graph[i].push(city);
     }
-    if (!graph[city].length)
-      return fail(
-        'No satellite above ' +
-          elevation +
-          '° at ' +
-          (city === src ? from : to) +
-          '. Advance the orbit or lower the elevation mask.',
-      );
   }
-  const result =
-    algorithm === 'Greedy' || algorithm === 'Trace'
-      ? geographic(s, nodes, graph, time, elevation, policy, algorithm === 'Trace')
-      : algorithm === 'DisCoRoute'
-        ? disco(s, nodes, graph, time, mesh)
-        : topological(nodes, graph, algorithm === 'Hops');
+  const result = local
+    ? geographic(s, nodes, graph, time, elevation, policy, algorithm === 'Trace')
+    : algorithm === 'DisCoRoute'
+      ? disco(s, nodes, graph, time, mesh)
+      : topological(nodes, graph, algorithm === 'Hops');
   if (typeof result === 'string') return fail(result);
   let km = 0;
   const stops = result.ids.map((id, i) => {

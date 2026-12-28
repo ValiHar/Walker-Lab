@@ -250,20 +250,23 @@ export class Viewer {
       const center = scale(target.at, 1.002);
       const color = i === active ? mint : faded(i < active ? gold : sky, 0.73);
       this.markers.pen(center, color, i === active ? 25 : 14);
-      if (i !== active) continue;
       const angle = (target.destination ? coverage - target.radius : target.radius) / R;
+      // A radius at least half the circumference covers the entire Earth.
+      if (angle >= Math.PI) continue;
       const { latitude, longitude } = coordinates(target.at);
       const north = surface(latitude + 90, longitude, 1),
         east = surface(0, longitude + 90, 1);
-      const ring = Array.from({ length: 129 }, (_, k) => {
-        const offset = (TAU * k) / 128;
+      const steps = lab.replay && i === active ? 128 : 64;
+      const ring = Array.from({ length: steps + 1 }, (_, k) => {
+        const offset = (TAU * k) / steps;
         return center.map(
           (v, j) =>
             v * Math.cos(angle) +
             (R + 14) * Math.sin(angle) * (north[j] * Math.cos(offset) + east[j] * Math.sin(offset)),
         ) as Vec;
       });
-      this.strokes.stroke(ring, mint);
+      this.strokes.stroke(ring, i === active && lab.replay ? mint : faded(color, 0.44));
+      if (i !== active || !lab.replay) continue;
       const relay = path.stops[index].at;
       const sub = scale(relay, (R + 14) / length(relay));
       this.strokes.line(relay, sub, mint);
@@ -403,7 +406,7 @@ export class Viewer {
       for (const city of [lab.from, lab.to]) this.markers.pen(scale(stations[city], 1.002), mint, 34);
       if (f.packet && f.route) {
         const { at, hop, a, b } = f.packet;
-        if (lab.showCheckpoints && lab.replay) this.showTargets(lab, f);
+        if (lab.showCheckpoints) this.showTargets(lab, f);
         const stops = f.route.stops;
         for (let i = 1; i < stops.length; i++) {
           this.pathSegment(i - 1, stops[i - 1].at, stops[i].at, i < hop);

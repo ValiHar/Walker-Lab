@@ -16,9 +16,9 @@ import {
 export const stations: Record<string, Vec> = {
   TUM: surface(48.26, 11.66),
   Munich: surface(48.137, 11.576),
-  Sydney: surface(-33.87, 151.21),
-  Santiago: surface(-33.45, -70.67),
-  Cupertino: surface(37.32, -122.03),
+  Sydney: surface(-33.93, 151.17),
+  Santiago: surface(-33.44, -70.65),
+  Cupertino: surface(37.33, -122.0),
   Reykjavík: surface(64.15, -21.94),
   Tokyo: surface(35.68, 139.69),
   Nairobi: surface(-1.29, 36.82),

@@ -1,11 +1,19 @@
 import { constellation, presets, total, type Shell, type Vec } from './orbit.ts';
 import { defaults, type Link, type Settings } from './network.ts';
 import { route, packetAt, type Route, type Algorithm } from './routing.ts';
-import { defaultPolicy } from './geographic.ts';
+import { defaultPolicy, thesisPolicy, latitudeLimit, type Downlinks } from './policy.ts';
 import { Scheduler, type Topology } from './topology.ts';
 
 export const views = ['Constellation', 'Laser links', 'Flight paths', 'Packet route', 'Live'] as const;
 export type Mode = (typeof views)[number];
+export type SimulationView = Exclude<Mode, 'Live'>;
+type Overlay = Pick<Layers, 'network' | 'rings' | 'track'>;
+const initialOverlays = (): Record<SimulationView, Overlay> => ({
+  Constellation: { network: false, rings: true, track: false },
+  'Laser links': { network: true, rings: false, track: false },
+  'Flight paths': { network: false, rings: true, track: true },
+  'Packet route': { network: true, rings: false, track: false },
+});
 export type Scope = 'All planes' | '3 planes' | '1 plane';
 export type Layers = {
   labels: boolean;
@@ -25,7 +33,22 @@ export type Frame = {
 };
 
 export class Lab {
-  mode: Mode = 'Constellation';
+  view: SimulationView = 'Constellation';
+  observing = false;
+  get mode(): Mode {
+    return this.observing ? 'Live' : this.view;
+  }
+  editing = false;
+  private overlays = initialOverlays();
+  private saved?: { layers: Layers; follow: boolean };
+  private liveLayers: Layers = {
+    labels: true,
+    rings: true,
+    network: false,
+    grid: false,
+    earth: true,
+    track: false,
+  };
   shell: Shell = { ...presets['Classroom Delta'] };
   settings: Settings = { ...defaults };
   layers: Layers = { labels: true, rings: true, network: false, grid: false, earth: true, track: false };
@@ -43,6 +66,7 @@ export class Lab {
   to = 'Sydney';
   algorithm: Algorithm = 'Distance';
   policy = { ...defaultPolicy };
+  downlinks: Downlinks = 'all';
   scheduler = new Scheduler();
   showCheckpoints = true;
   numbers = false;
@@ -50,9 +74,7 @@ export class Lab {
   get replay() {
     return this.routing && !this.rerouting;
   }
-  get observing() {
-    return this.mode === 'Live';
-  }
+
   elevation = 10;
   private snapshot?: Frame;
 
@@ -67,16 +89,31 @@ export class Lab {
   }
 
   setMode(mode: Mode) {
+    if (mode === this.mode) return;
+    if (mode === 'Live') {
+      // The public catalogue owns a separate clock and display. Leave the
+      // complete simulation, including a paused packet, at its current time.
+      this.saved = { layers: this.layers, follow: this.follow };
+      this.observing = true;
+      this.playing = this.follow = false;
+      this.layers = this.liveLayers;
+      return;
+    }
+    if (this.saved) {
+      this.observing = false;
+      this.layers = this.saved.layers;
+      this.follow = this.saved.follow;
+      this.saved = undefined;
+      if (mode === this.view) return;
+    }
+    const { network, rings, track } = this.layers;
+    this.overlays[this.view] = { network, rings, track };
     const wasPacket = this.routing;
-    this.mode = mode;
-    this.rerouting = false;
-    if (this.observing) this.playing = false;
-    this.layers.rings = mode === 'Constellation' || this.flight || this.observing;
-    this.layers.network = mode === 'Laser links' || this.routing;
-    this.layers.track = this.flight;
-    this.follow = false;
+    this.view = mode;
+    this.editing = false;
+    Object.assign(this.layers, this.overlays[mode]);
+    this.follow = this.replay;
     if (this.routing || wasPacket) this.playing = false;
-    if (this.routing) this.follow = true;
     this.invalidate();
   }
 
@@ -86,6 +123,8 @@ export class Lab {
     Object.assign(this.shell, change);
     const s = this.shell;
     s.phase = Math.min(s.planes - 1, s.phase);
+    if (this.policy.plane > s.planes) this.policy.plane = 0;
+    this.policy.margin = Math.min(this.policy.margin, latitudeLimit(s));
     if (s.planes < 3 && this.scope === '3 planes') this.scope = 'All planes';
     this.selected = Math.min(plane, s.planes - 1) * s.slots + Math.min(s.slots - 1, slot);
     this.invalidate();
@@ -101,15 +140,16 @@ export class Lab {
     this.elevation = thesis ? 25 : 10;
     this.from = thesis ? 'TUM' : 'Munich';
     this.to = 'Sydney';
-    this.policy = { ...defaultPolicy, radius: thesis ? 80 : 150 };
+    this.policy = { ...(thesis ? thesisPolicy : defaultPolicy) };
+    this.downlinks = 'all';
     this.algorithm = thesis ? 'Trace' : 'Distance';
     this.scope = 'All planes';
     this.settings = { ...defaults, range: this.shell.altitude > 10000 ? 45000 : defaults.range };
     if (thesis) this.settings.mesh = 'Thesis mesh';
     if (name === 'Adaptive Delta') Object.assign(this.settings, { mesh: 'Adaptive peers', range: 7000 });
-    this.layers.rings = this.mode === 'Constellation' || this.flight;
-    this.layers.network = this.mode === 'Laser links' || this.routing;
-    this.layers.track = this.flight;
+    this.overlays = initialOverlays();
+    Object.assign(this.layers, this.overlays[this.view]);
+    this.rerouting = false;
     this.follow = this.replay;
   }
 
@@ -139,7 +179,24 @@ export class Lab {
     return p >= first && p < first + 3;
   }
 
-  plan(f: Frame, algorithm = this.algorithm) {
+  // A separate scheduler prevents previews and comparisons from advancing
+  // a paused simulation or invalidating the current packet.
+  experiment() {
+    const trial = new Lab();
+    trial.setMode('Packet route');
+    trial.shell = { ...this.shell };
+    trial.settings = { ...this.settings };
+    trial.from = this.from;
+    trial.to = this.to;
+    trial.time = this.time;
+    trial.algorithm = this.algorithm;
+    trial.elevation = this.elevation;
+    trial.policy = { ...this.policy, via: this.policy.via.map((point) => ({ ...point })) };
+    trial.downlinks = this.downlinks;
+    return trial;
+  }
+
+  plan(f: Frame, algorithm = this.algorithm, policy = this.policy) {
     return route(
       this.shell,
       f.points,
@@ -149,8 +206,9 @@ export class Lab {
       algorithm,
       this.elevation,
       this.time,
-      this.policy,
+      policy,
       this.settings.mesh,
+      this.downlinks,
     );
   }
 

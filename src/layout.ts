@@ -28,13 +28,16 @@ const range = (key: string, label: string, n: number, min: number, max: number, 
   <input type="range" class="slider" id="${key}" min="${min}" max="${max}" step="${step}" value="${n}" data-unit="${unit}" ${max === min ? 'disabled' : ''}></label>`;
 export const field = (id: string, label: string, value: number) =>
   `<label>${label}<input type="number" step="any" id="${id}" name="${id}" required value="${value}"></label>`;
-export const panelLabels = ['Parameters', 'Laser links', 'Flight paths', 'Packet route', 'Live catalogue'];
+export const panelLabels = ['Overview', 'Laser links', 'Flight paths', 'Packet route', 'Live catalogue'];
 
 export function shellHTML() {
   return `
   <header>
     <div class="brand"><img src="${import.meta.env.BASE_URL}mark.svg" alt="" width="44" height="44"><div><strong>Walker Lab</strong><small>Satellite constellations</small></div></div>
-    <nav aria-label="Teaching view">${views.map((view, i) => `<button data-view="${i}" aria-pressed="${i === 0}">${view}</button>`).join('')}</nav>
+    <nav aria-label="Data source">
+      <button id="simulation" aria-pressed="true">${icon('cube', 17)}Simulation</button>
+      <button id="live" aria-pressed="false">Live</button>
+    </nav>
     <div class="actions"><button id="find" class="pill" aria-label="Find satellite">${icon('search')}<span>Find satellite</span><kbd>/</kbd></button>
     ${button('help', 'question', 'Guide and keyboard shortcuts', 20)}
     ${button('fullscreen', 'full', 'Full screen')}</div>
@@ -45,10 +48,20 @@ export function shellHTML() {
     <div id="leader" hidden><div><b></b><small></small></div></div><div id="hover" hidden></div>
     <div id="shade"></div>
     <aside id="panel" class="glass" aria-label="Simulation controls">
-      <div class="panel-top"><span id="panel-title"></span><button class="link-button" id="entry">Enter values</button>${button('collapse', 'left', 'Hide controls', 16)}</div>
+      <div class="panel-top">
+        <span id="panel-title"></span>
+        <label id="view-choice"><span>View</span>
+          <span class="select"><select aria-label="Simulation view" id="sim-view">
+            ${views
+              .slice(0, 4)
+              .map((view, i) => `<option value="${view}">${panelLabels[i]}</option>`)
+              .join('')}
+          </select>${icon('down', 15)}</span>
+        </label>${button('collapse', 'left', 'Hide controls', 16)}
+      </div>
       <div id="controls"></div>
     </aside>
-    <button id="expand" class="pill glass" aria-label="Show controls">${icon('controls')}<span>Parameters</span></button>
+    <button id="expand" class="pill glass" aria-label="Show controls">${icon('controls')}<span>Overview</span></button>
     <div id="scope"></div>
     <div id="readout"><span>${icon('satellite')}<b id="sat-count"></b> satellites</span><i></i><span>${icon('clock', 16)}<b id="period"></b> orbit</span></div>
     <div id="toolbox">
@@ -109,21 +122,17 @@ export function tip(key: string, lab: Lab) {
   return hints[key] ?? hints.family;
 }
 
-export function controlsHTML(lab: Lab) {
+function shellControls(lab: Lab) {
   const s = lab.shell;
-  switch (lab.mode) {
-    case 'Live':
-      return '';
-    case 'Constellation': {
-      const names = Object.keys(presets);
-      const chosen = names.find((n) => JSON.stringify(s) === JSON.stringify(presets[n]));
-      const custom = lab.numbers || !chosen;
-      const title = `<div class="preset">${icon('orbit', 18)}${select('preset', 'Constellation preset', [...names, 'Custom'], custom ? 'Custom' : chosen!)}</div>`;
-      const info = `<div class="summary">${stat('Walker notation', symbol(lab), 'notation')}<p id="tip">${tip('family', lab)}</p></div>`;
-      if (lab.numbers)
-        return (
-          title +
-          `
+  const names = Object.keys(presets);
+  const chosen = names.find((n) => JSON.stringify(s) === JSON.stringify(presets[n]));
+  const custom = lab.numbers || !chosen;
+  const title = `<div class="preset">${icon('orbit', 18)}${select('preset', 'Constellation preset', [...names, 'Custom'], custom ? 'Custom' : chosen!)}</div>`;
+  const info = `<div class="summary">${stat('Walker notation', symbol(lab), 'notation')}<p id="tip">${tip('family', lab)}</p></div>`;
+  if (lab.numbers)
+    return (
+      title +
+      `
         <form id="shell-form" class="fields" novalidate>
           <label>Walker family ${select('family', 'Walker family', ['Delta', 'Star'], s.family)}</label>
           ${field('altitude', 'Altitude (km)', s.altitude)}
@@ -135,11 +144,11 @@ export function controlsHTML(lab: Lab) {
           <p class="invalid" role="alert"></p>
           <button type="submit" class="primary">Apply constellation</button>
         </form>` +
-          info
-        );
-      return (
-        title +
-        `
+      info
+    );
+  return (
+    title +
+    `
         ${choices('family', ['Walker Delta', 'Walker Star'], 'Walker ' + s.family)}
         <div class="ranges">
           ${range('altitude', 'Altitude', s.altitude, 100, s.altitude > 3000 ? 50000 : 3000, s.altitude % 10 ? 0.01 : 10, ' km')}
@@ -148,9 +157,33 @@ export function controlsHTML(lab: Lab) {
           ${range('slots', 'Satellites per plane', s.slots, 1, Math.min(Math.max(40, s.slots), Math.floor(8192 / s.planes)), 1)}
           ${range('phase', 'Phasing factor F', s.phase, 0, s.planes - 1, 1)}
         </div>` +
-        info
-      );
-    }
+    info
+  );
+}
+
+export function controlsHTML(lab: Lab) {
+  if (lab.observing) return '';
+  const editing = lab.view === 'Constellation' || lab.editing;
+  const name =
+    Object.entries(presets).find(([, preset]) => JSON.stringify(lab.shell) === JSON.stringify(preset))?.[0] ??
+    'Custom ' + lab.shell.family;
+  return (
+    `<section class="configuration">
+    <div class="section-title">
+      ${editing ? 'Constellation' : `<span><b>${name}</b> · ${number(lab.shell.altitude)} km</span>`}
+      ${editing ? `<button type="button" id="entry">${lab.numbers ? 'Sliders' : 'Enter values'}</button>` : ''}
+      ${lab.view !== 'Constellation' ? `<button id="configure" aria-expanded="${editing}">${editing ? 'Done' : 'Edit shell'} ${icon(editing ? 'check' : 'controls', 13)}</button>` : ''}
+    </div>
+    ${editing ? shellControls(lab) : ''}
+    </section>` + viewControls(lab)
+  );
+}
+
+function viewControls(lab: Lab) {
+  const s = lab.shell;
+  switch (lab.view) {
+    case 'Constellation':
+      return '';
     case 'Laser links': {
       const cfg = lab.settings;
       return `
@@ -183,6 +216,7 @@ export function controlsHTML(lab: Lab) {
         <p>The yellow curve traces the point directly below the satellite. Earth rotates under each orbit, shifting the next track westward.</p>`;
     case 'Packet route': {
       const places = Object.keys(stations);
+      const gcr = lab.algorithm === 'Greedy' || lab.algorithm === 'Trace';
       return `
       <div class="stations">
         <label>From${select('from', 'Sending station', places, lab.from)}</label>
@@ -197,10 +231,10 @@ export function controlsHTML(lab: Lab) {
               `<option value="${id}" ${lab.algorithm === id ? 'selected' : ''}>${label}</option>`,
           )
           .join('')}</select>${icon('down', 15)}</div>
-        <div class="section-title"><span><b id="departure-time">${clock(lab.time)}</b> departure</span><button id="options">Settings ${icon('right', 13)}</button></div>
+        <div class="section-title"><span><b id="departure-time">${clock(lab.time)}</b> departure</span><button id="options" class="${gcr ? 'gcr' : ''}">${gcr ? 'Configure GCR' : 'Settings'} ${icon('right', 13)}</button></div>
       </div>
       ${range('elevation', 'Minimum elevation', lab.elevation, 0, 60, 1, '°')}
-      ${choices('playback', ['Packet', 'Live routes'], lab.rerouting ? 'Live routes' : 'Packet')}
+      ${choices('playback', ['Packet', 'Moving mesh'], lab.rerouting ? 'Moving mesh' : 'Packet')}
       ${lab.replay ? toggle('follow', 'Follow packet', lab.follow) : ''}
       <div class="summary" id="trip"></div>
       <p class="fineprint">${lab.settings.mesh}${lab.settings.fifth ? ' + fifth laser' : ''} · ${lab.replay ? 'Fixed at departure.' : 'Play to recompute as the mesh changes.'} Delay counts propagation only.</p>`;
@@ -230,19 +264,20 @@ export function aboutHTML() {
   <h3>Motion and links</h3>
   <p>Each satellite follows a circular two-body orbit above a spherical Earth. The globe turns once per sidereal day. Drag, perturbations and collisions are omitted. Laser links pair adjacent slots. Across planes, choose fixed offsets, the thesis grid or adaptive peers. The optional fifth laser pairs satellites moving in opposite directions. A released peer appears red and an acquiring peer appears gold. A link needs range and an unobstructed line of sight.</p>
   <h3>What a packet sees</h3>
-  <p>Ground stations connect above the chosen elevation. Compare Dijkstra, breadth-first search, GCR Greedy, GCR Trace and DisCoRoute on a shared snapshot. Trace follows ordered ground targets. Greedy aims straight for the receiving station. The target ring marks the acceptable nadir area. The time shown uses the speed of light in vacuum. Processing and queueing delays are omitted.</p>
+  <p>Ground stations connect above the chosen elevation unless a downlink restriction applies. Compare Dijkstra, breadth-first search, GCR Greedy, GCR Trace and DisCoRoute on a shared snapshot. Trace follows ordered ground targets. Greedy aims straight for the receiving station. The bright ring marks the acceptable nadir area. Use Configure GCR for weighted neighbour selection, ordered custom targets and local delivery recovery. The time shown uses the speed of light in vacuum. Processing and queueing delays are omitted.</p>
   <p class="credits">Earth imagery from NASA Earth Observatory, Blue Marble July 2004 and Black Marble 2016. <a href="https://github.com/ValiHar/Walker-Lab" target="_blank" rel="noopener">Source and credits ↗</a></p>`;
 }
 export function helpHTML() {
   return `<h2>Explore Walker Lab</h2>
+  <p>In Simulation, use View to inspect the same constellation from different angles. Edit shell changes its geometry in any view. Live opens a separate catalogue and pauses the simulation.</p>
   <p>Drag Earth to rotate. Scroll or pinch to zoom. Select a satellite to highlight its plane. Use the plane selector to isolate a slice of the shell.</p>
   <h3>Try a short experiment</h3>
   <ol><li>Compare Walker Delta and Walker Star with the same parameters. Look down from the North Pole.</li>
   <li>Enable laser links and shorten their range until the network splits.</li>
   <li>Trace two orbits in Flight paths and look for the westward shift.</li>
   <li>Load Adaptive Delta and choose Next handover in Laser links. Or try a fifth laser with Classroom Delta. Step one second at a time through the release and acquisition.</li>
-  <li>Load Thesis Delta. In Packet route choose Compare, run Trace and inspect each relay. Change the transit radius in Settings and try again. Select Live routes to recalculate as the network moves.</li><li>Open Live and choose a public catalogue. Inspect an inferred shell, isolate a plane or draft a Walker model.</li></ol>
+  <li>Load Thesis Delta. In Packet route choose Compare, run Trace and inspect each relay. Use Configure GCR to edit each target, change how neighbours are ranked or test a downlink outage. Select Moving mesh to recalculate as the network moves.</li><li>Open Live and choose a public catalogue. Inspect an inferred shell, isolate a plane or draft a Walker model.</li></ol>
   <h3>Keyboard shortcuts</h3>
-  ${stat('Play or pause', 'Space') + stat('Find satellite', '/') + stat('Step backward or forward', '←  →') + stat('Reset camera', 'R') + stat('Toggle controls', 'H') + stat('Teaching views', '1 – 5')}
+  ${stat('Play or pause', 'Space') + stat('Find satellite', '/') + stat('Step backward or forward', '←  →') + stat('Reset camera', 'R') + stat('Toggle controls', 'H') + stat('Simulation views', '1 – 4') + stat('Live catalogue', '5')}
   `;
 }

@@ -2,32 +2,36 @@
 
 [Open the interactive demonstrator](https://valihar.github.io/Walker-Lab/)
 
-Explore a satellite shell in 3D, change its geometry and watch a packet travel through it. The simulation runs entirely in the browser. The Live tab also reads public orbital elements from CelesTrak. The orbit model, link selection, routing, rendering and interface logic are written in TypeScript. No server, API key, OMNeT++ or FLoRaSat installation is needed.
+Explore a satellite shell in 3D, change its geometry and watch a packet travel through it. The simulation runs entirely in the browser. Live reads public orbital elements from CelesTrak. The orbit model, link selection, routing, rendering and interface logic are written in TypeScript. No server, API key, OMNeT++ or FLoRaSat installation is needed.
 
 [![Walker Lab showing 192 satellites over the Earth](docs/constellation.png)](https://valihar.github.io/Walker-Lab/)
 
 ## Try the experiments
 
-[Compare the thesis routes](https://valihar.github.io/Walker-Lab/#thesis) · [Watch a laser switch](https://valihar.github.io/Walker-Lab/#handover) · [Open the live sky](https://valihar.github.io/Walker-Lab/#live)
+[Configure GCR](https://valihar.github.io/Walker-Lab/#thesis/edit) · [Explore a failed delivery](https://valihar.github.io/Walker-Lab/#thesis/santiago) · [Compare the thesis routes](https://valihar.github.io/Walker-Lab/#thesis) · [Watch a laser switch](https://valihar.github.io/Walker-Lab/#handover) · [Open the live sky](https://valihar.github.io/Walker-Lab/#live)
 
-1. **Constellation** — Use **Enter values** for exact Walker parameters or adjust the sliders. Compare Delta and Star from the North Pole camera. Isolate three planes and change F. The editor accepts up to 8,192 simulated satellites per shell.
-2. **Laser links** — Try a fifth-laser switch in Classroom Delta or select Adaptive Delta and choose **Next handover**. The dashed red line marks the released peer. Gold indicates acquisition. The replacement turns mint once it can carry a packet. Step a second at a time or play at 1×. Change the scheduling interval and acquisition delay under **Timing**.
-3. **Flight paths** — Find `P03 S06` and follow it for two orbits. The yellow ground track shifts west as Earth rotates. Turn off Earth under Layers to see the full geometry.
-4. **Packet route** — In Thesis Delta, compare the algorithms from TUM to Sydney, Santiago or Cupertino. Pick a result to replay. **Inspect all hops** explains each choice. Change checkpoint spacing and reach under **Settings**. **Live routes** recomputes while orbital time moves. Switching back to **Packet** freezes that departure for slow-motion playback.
-5. **Live** — Choose [GPS](https://valihar.github.io/Walker-Lab/#live/gps), [OneWeb](https://valihar.github.io/Walker-Lab/#live/oneweb) or [Starlink](https://valihar.github.io/Walker-Lab/#live/starlink). Search by name or NORAD ID. Select a shell or plane, inspect the node distribution and change the grouping tolerance. Edit an inferred Walker shell to experiment with its approximate geometry.
+**Simulation** keeps one shell, clock, laser configuration and routing policy. The **View** selector at the top of the control panel changes what you see. **Edit shell** is available from every specialized view. Choosing a preset loads that scenario's starting settings. The Layers menu lets you combine overlays.
+
+1. In **Overview**, use **Enter values** for exact Walker parameters or adjust the sliders. Compare Delta and Star from the North Pole camera. Isolate three planes and change F. The editor accepts up to 8,192 simulated satellites per shell.
+2. In **Laser links**, try a fifth-laser switch in Classroom Delta or select Adaptive Delta and choose **Next handover**. The dashed red line marks the released peer. Gold indicates acquisition. The replacement turns mint once it can carry a packet. Step a second at a time or play at 1×. Change the scheduling interval and acquisition delay under **Timing**.
+3. In **Flight paths**, find `P03 S06` and follow it for two orbits. The yellow ground track shifts west as Earth rotates. Turn off Earth under Layers to see the full geometry.
+4. In **Packet route**, load Thesis Delta and compare the algorithms from TUM to Sydney, Santiago or Cupertino. Pick a result to replay. **Inspect all hops** explains each choice. **Moving mesh** recomputes routes as orbital time moves. Switching back to **Packet** freezes that departure for slow-motion playback.
+
+**Live** pauses the simulation. Return to Simulation to resume the same view and departure. Choose [GPS](https://valihar.github.io/Walker-Lab/#live/gps), [OneWeb](https://valihar.github.io/Walker-Lab/#live/oneweb) or [Starlink](https://valihar.github.io/Walker-Lab/#live/starlink). Search by name or NORAD ID. Select a shell or plane, inspect the node distribution and change the grouping tolerance. Edit an inferred Walker shell to experiment with its approximate geometry.
 
 ![Following Trace across a geographic checkpoint](docs/trace.png)
 
 Drag to orbit, scroll or pinch to zoom and click a satellite to select it. On narrow screens the upper-left control opens the parameter drawer. The question mark opens a guide.
 
-| Key     | Action                            |
-| ------- | --------------------------------- |
-| 1 to 5  | Choose a teaching view            |
-| Space   | Play or pause                     |
-| ← and → | Step one minute or one packet hop |
-| /       | Find a satellite                  |
-| R       | Reset the camera                  |
-| H       | Show or hide parameters           |
+| Key     | Action                                             |
+| ------- | -------------------------------------------------- |
+| 1 to 4  | Choose a simulation view                           |
+| 5       | Open Live                                          |
+| Space   | Play or pause                                      |
+| ← and → | Step the active clock or advance by one packet hop |
+| /       | Find a satellite                                   |
+| R       | Reset the camera                                   |
+| H       | Show or hide parameters                            |
 
 ## Run locally
 
@@ -45,6 +49,7 @@ npm run dev
 ```sh
 npm run test:browser -- http://localhost:5173/
 npm run test:cache -- http://localhost:5173/
+npm run audit:routing
 ```
 
 ## Simulation and data
@@ -71,7 +76,7 @@ Assignments start connected at time zero. By default the scheduler revisits them
 
 ### Routing experiments
 
-[Route computation](src/routing.ts) receives a common graph at departure. A ground link must meet the chosen elevation mask. The route includes access, relay and egress hops. Distance is the sum of the three-dimensional link lengths. Delay is the one-way propagation time at 299,792.458 km/s. The animation expands one trip to 12 seconds at 1×. Processing, queueing, bandwidth, multi-shell transitions and recovery flooding are omitted.
+[Route computation](src/routing.ts) receives a common graph at departure. A ground link must meet the chosen elevation mask. The downlink setting can restrict the receiving station to the nearest visible satellite or simulate an outage. The route includes access, relay and egress hops. Distance is the sum of the three-dimensional link lengths. Delay is the one-way propagation time at 299,792.458 km/s. The animation expands one trip to 12 seconds at 1×. Processing, queueing, bandwidth, and multi-shell transitions are omitted.
 
 | Algorithm            | Decision rule                                                                                                                          |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -83,11 +88,23 @@ Assignments start connected at time zero. By default the scheduler revisits them
 
 [Geographic forwarding](src/geographic.ts) follows Valentin Hartig's 2024 TUM thesis _Segment Routing based on Geographic Checkpoints for Time-Varying Networks_, sections 4.3 and 6.2, and the [GCR paper](https://doi.org/10.1145/3697253.3697268). The ingress chooses the closest visible access satellite to the first target in the preferred orbital direction. The quadrant is based on the destination with wrapped longitude. An empty preferred set falls back to the other direction.
 
-Each relay clears consecutive reached targets, excludes the sender and ranks connected neighbours by surface distance to the active target with equal status weights. Trace uses spherical interpolation and clips excess latitude to the reachable band. Transit reach compares nadir distance with the transit radius. For egress the full uncertainty area must fit in the footprint. This follows the geometric criterion in section 4.3.1 and the paper where the final comparison in thesis Algorithm 5 is ambiguous. A repeated forwarding state, exhausted hop budget or dead end returns a replayable partial path with the drop reason.
+Each relay clears consecutive reached targets, excludes the sender and ranks connected neighbours by surface distance to the active target divided by a status weight. Weights default to one. Trace uses spherical interpolation and clips excess latitude to the reachable band. Transit reach compares nadir distance with the transit radius. For egress the full uncertainty area must fit in the footprint. This follows the geometric criterion in section 4.3.1 and the paper where the final comparison in thesis Algorithm 5 is ambiguous. A repeated forwarding state, exhausted hop budget or dead end returns a replayable partial path with the drop reason.
 
-**Thesis Delta** uses `53.2° : 1584/72/22` at 540 km, a 25° elevation mask, ten intermediate targets with 80% footprint radii and a point destination. The initial phase, spherical Earth, city coordinates, idealized radios and timing affect the result. This preset illustrates the algorithms. It cannot reproduce the original TCP measurements.
+**Thesis Delta** uses `53.2° : 1584/72/22` at 540 km, a 25° elevation mask, ten intermediate targets with 80% footprint radii and a point destination. The station coordinates follow thesis Table 5.1. The initial phase, spherical Earth, idealized radios and timing affect the result. This preset illustrates the algorithms. It cannot reproduce the original TCP measurements.
 
 [DisCoRoute](src/discoroute.ts) implements the two-ended latitude decisions in [Stock, Fraire and Hermanns, Algorithms 3 and 4](https://arxiv.org/abs/2208.02128). The access and egress satellites minimize their own slant ranges. A search over signed grid displacements accounts for wraparound and the actual per-plane slot shifts. This method requires a fixed Delta grid and ignores extra crossing lasers. An unavailable required edge stops the packet. There is no fallback to another routing algorithm.
+
+### Configure GCR
+
+![GCR policy editor](docs/gcr.png)
+
+Select **GCR · Trace** or **GCR · Greedy** and choose **Configure GCR**. The preview updates as you edit. **Recompute route** applies the changes. Closing the editor discards the draft.
+
+- Trace can follow the shortest arc, limit latitude with an adjustable inset, use the June radius rule or follow a **Custom list**. The custom list begins with the generated points. Change individual latitudes, longitudes and radii, move targets up or down, insert or remove them. Custom coordinates stay fixed as the endpoints move.
+- Both GCR policies support uplink preferences, egress uncertainty, an inter-satellite hop budget and a status penalty for a chosen plane. Try **Nearest only** downlinks on the initial TUM–Sydney example. Compare **Drop packet** with **Restricted flooding**.
+- **Compare → Compare GCR over one orbit** samples 48 departures on the current shell. Use **Next failure** or the time slider, then select any row to replay that policy at the chosen time.
+
+The [routing review and paired experiment](docs/routing.md) map the implementation to the thesis, paper and simulator, explain the limits of each method and report results for every destination. Run `npm run audit:routing` to reproduce the table.
 
 ### Live catalogue and inference
 
