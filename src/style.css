@@ -259,9 +259,6 @@ main {
     radial-gradient(ellipse at 60% 48%, #16303b 0%, #0c1a28 40%, transparent 73%),
     linear-gradient(125deg, #090f18, #08131c 60%, #0e2024);
 }
-main.collapsed {
-  --margin: calc(var(--gutter) + 54px);
-}
 #sky,
 #viewport {
   position: absolute;
@@ -300,10 +297,16 @@ main.collapsed {
   border-radius: 14px;
 }
 #viewport {
-  top: 46px;
-  bottom: 102px;
+  /* Frame the globe once for both sidebar states. Center it on the screen
+     whenever a full-height orbit fits beside the expanded panel. */
+  --top: 46px;
+  --bottom: 102px;
+  --tools: calc(var(--gutter) + 60px);
+  --diameter: calc(100dvh - var(--header) - var(--top) - var(--bottom));
+  top: var(--top);
+  bottom: var(--bottom);
   left: var(--margin);
-  right: calc(var(--gutter) + 60px);
+  right: clamp(var(--tools), 100% - var(--margin) - var(--diameter), var(--margin));
   pointer-events: none;
 }
 #leader,
@@ -1177,7 +1180,7 @@ ol {
     bottom: 24px;
   }
   #viewport {
-    bottom: 86px;
+    --bottom: 86px;
   }
   #legend {
     bottom: 80px;
@@ -1234,13 +1237,12 @@ ol {
   :root {
     --header: 62px;
     --gutter: 14px;
-    --panel: 305px;
+    --panel: clamp(265px, 30vw, 305px);
   }
-  main,
-  main.collapsed {
+  main {
     --dock-height: 66px;
     --dock-bottom: max(12px, env(safe-area-inset-bottom));
-    --margin: 55px;
+    --margin: calc(var(--gutter) + var(--panel) + 10px);
   }
   .brand {
     gap: 6px;
@@ -1261,9 +1263,9 @@ ol {
     gap: 0;
   }
   #viewport {
-    top: 78px;
-    bottom: 93px;
-    right: 55px;
+    --top: 78px;
+    --bottom: 93px;
+    --tools: 55px;
   }
   #readout,
   .collapsed #readout {
@@ -1299,13 +1301,6 @@ ol {
   }
   .collapsed #shade {
     display: none;
-  }
-  /* Leave room for a globe preview while adjusting a shell on a small screen. */
-  main:not(.collapsed):not([data-view='4']) #viewport {
-    left: calc(var(--gutter) + var(--panel) + 10px);
-    right: var(--gutter);
-    top: 16px;
-    bottom: calc(var(--dock-height) + var(--dock-bottom) + 12px);
   }
   main:not(.collapsed) :is(#toolbox, #about, #scope, #camera, #transport, #live-dock, #readout, #popup) {
     visibility: hidden;
@@ -1436,8 +1431,7 @@ ol {
     --gutter: 12px;
     --panel: min(310px, calc(100vw - 24px));
   }
-  main,
-  main.collapsed {
+  main {
     --margin: 10px;
     --dock-height: 62px;
     --dock-bottom: calc(12px + env(safe-area-inset-bottom));
@@ -1675,12 +1669,11 @@ ol {
     top: 8px;
   }
   #viewport {
-    top: 10px;
-    bottom: calc(var(--dock-bottom) + var(--dock-height) + 9px);
-    right: clamp(100px, calc(555px - 58vw), 175px);
+    --top: 10px;
+    --bottom: calc(var(--dock-bottom) + var(--dock-height) + 9px);
+    --tools: 95px;
   }
-  main,
-  main.collapsed {
+  main {
     --dock-height: 58px;
     --dock-bottom: max(5px, env(safe-area-inset-bottom));
   }
@@ -1729,12 +1722,22 @@ ol {
     height: 36px;
   }
 }
+/* The satellite filters share the space revealed by the sidebar on short screens. */
+@media (min-width: 480px) and (max-width: 800px) and (max-height: 520px),
+  (min-width: 611px) and (max-width: 800px) and (max-height: 580px) {
+  #scope {
+    left: var(--gutter);
+    right: auto;
+    top: 54px;
+    justify-items: start;
+  }
+}
 @media (max-height: 520px) and (min-width: 480px) and (max-width: 665px) {
   :root {
-    --panel: min(305px, 51vw);
+    --panel: min(265px, 51vw);
   }
   #viewport {
-    top: 50px;
+    --top: 50px;
   }
   #timeline {
     width: clamp(110px, 30vw, 200px);
@@ -1780,8 +1783,8 @@ ol {
     bottom: calc(var(--dock-height) + var(--dock-bottom) + 6px);
   }
   main:not([data-view='4']) #viewport {
-    top: 24px;
-    bottom: calc(2 * var(--dock-height) + var(--dock-bottom) + 12px);
+    --top: 24px;
+    --bottom: calc(2 * var(--dock-height) + var(--dock-bottom) + 12px);
   }
   #toolbox {
     right: var(--gutter);

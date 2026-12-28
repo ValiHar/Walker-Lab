@@ -42,6 +42,7 @@ export class Viewer {
   private width = 1;
   private height = 1;
   private available = 1;
+  private labelFlipX = 0;
   private zoomFactor = 1;
   private fitDistance = 1;
   private start?: [number, number];
@@ -148,6 +149,9 @@ export class Viewer {
     const w = (this.width = Math.max(1, box.width)),
       h = (this.height = Math.max(1, box.height));
     this.available = Math.max(1, Math.min(region.width, region.height)) / h;
+    // Leave room for the label between its satellite and the sidebar on narrow screens.
+    const space = box.right - region.left;
+    this.labelFlipX = w - Math.min(space * 0.49, 235);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(w, h, false);
     this.camera.setViewOffset(
@@ -212,7 +216,7 @@ export class Viewer {
     const spot = this.projections(point, hideBack);
     if (!spot || spot.y < 36 || spot.y > this.height - 52) return;
     this.label.hidden = false;
-    this.label.classList.toggle('left', spot.x > this.width - Math.min(this.width * 0.49, 235));
+    this.label.classList.toggle('left', spot.x > this.labelFlipX);
     this.label.style.transform = `translate(${spot.x}px,${spot.y}px)`;
     this.label.querySelector('b')!.textContent = name;
     this.label.querySelector('small')!.textContent = sub;

@@ -48,6 +48,32 @@ try {
       );
     }
   };
+  // A paused target must stay at the same projected position, even when zoomed.
+  const projectedTarget = async () => {
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
+    return page.locator('#leader').evaluate((marker) => {
+      if (marker.hasAttribute('hidden')) return null;
+      const { x, y } = marker.getBoundingClientRect();
+      return { x, y };
+    });
+  };
+  const checkSidebar = async () => {
+    const target = await projectedTarget();
+    assert.ok(target, 'A satellite or packet must be visible');
+    const viewport = await page.locator('#viewport').boundingBox();
+    for (const action of ['collapse', 'expand']) {
+      await click(action);
+      assert.deepEqual(await projectedTarget(), target, action + ' moved the tracked point');
+      assert.deepEqual(
+        await page.locator('#viewport').boundingBox(),
+        viewport,
+        action + ' reframed the globe',
+      );
+    }
+  };
   const view = async (value: string) => {
     await toolbar.getByRole('button', { name: value, exact: true }).click();
     assert.equal(await selectedView(), value);
@@ -199,6 +225,7 @@ try {
   await page.locator('[data-hop]').nth(2).click();
   assert.match(await read('trip'), /Hop 3/);
   await page.screenshot({ path: 'test-results/route.png' });
+  await checkSidebar();
   const hopTime = await read('time');
   assert.equal(await page.getAttribute('#forward', 'aria-label'), 'Next hop');
   await view('Laser links');
@@ -225,6 +252,7 @@ try {
   await page.locator('#popup .toggle').filter({ hasText: 'Latitude' }).click();
   await page.keyboard.press('Escape');
   await click('closer');
+  await checkSidebar();
   await click('farther');
   await page.screenshot({ path: 'test-results/flight.png' });
   await view('Overview');
@@ -460,6 +488,17 @@ try {
       assert.ok(playback && playback.y >= panel.y + panel.height);
     }
     await click('collapse');
+    const closed = await page.locator('#viewport').boundingBox();
+    assert.ok(closed);
+    if (panel.x + panel.width <= globe.x) {
+      assert.deepEqual(closed, globe, 'Closing a side panel must preserve position and scale');
+    } else {
+      assert.equal(
+        closed.x + closed.width / 2,
+        globe.x + globe.width / 2,
+        'The phone preview must stay centered',
+      );
+    }
   }
   const touch = await browser.newPage({
     viewport: { width: 360, height: 720 },
