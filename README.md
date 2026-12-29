@@ -2,29 +2,39 @@
 
 **[Open Simulation](https://valihar.github.io/Walker-Lab/)** · **[Explore Live](https://valihar.github.io/Walker-Lab/#live)** · **[Try GCR](https://valihar.github.io/Walker-Lab/#thesis/santiago)** · [Run locally](#run-locally)
 
-Build a Walker constellation in 3D, watch laser links switch between satellites and follow a packet across the network. Walker Lab teaches orbital mechanics and **Geographic Checkpoint Routing (GCR)** in a WebGL 2 browser. The TypeScript app runs without a backend, API key, OMNeT++ or FLoRaSat.
+Build a Walker constellation in 3D, watch laser links switch between satellites and follow a packet across the network. Use **Simulation** to compare routing algorithms, including **Geographic Checkpoint Routing (GCR)**. Open **Live** to explore satellite catalogues and see how Walker Lab estimates the orbital planes.
 
-[![Walker Lab in Simulation mode with 192 satellites and the Walker Delta controls](docs/constellation.png)](https://valihar.github.io/Walker-Lab/)
+Walker Lab is a TypeScript app that runs in a WebGL 2 browser without a backend, API key, OMNeT++ or FLoRaSat.
+
+[![Overview of Classroom Delta with 192 satellites in 12 planes, the shell editor on the left and four simulation views along the bottom](docs/constellation.png)](https://valihar.github.io/Walker-Lab/)
 
 ## Simulation
 
-Start in **Overview**. Switch views with the toolbar at the bottom left. On narrow phones, the toolbar spans the bottom edge below playback. The constellation, clock, laser settings and routing policy stay with you. You can hide the controls and keep switching views.
+[Simulation](https://valihar.github.io/Walker-Lab/) opens in **Overview** with the **Classroom Delta** preset. Choose the **North Pole** camera and switch between **Walker Delta** and **Walker Star** to see how the planes spread around Earth.
 
-Choose **Controls** to reopen the panel. **Edit shell** lets you change the constellation from any other view. Sliders take effect immediately. With **Enter values**, you can leave a draft, check another view and return to **Apply constellation** or **Discard**. Loading a preset resets the scenario.
+Use the bottom-left toolbar to switch views. All four share the same constellation, clock, laser settings and routing policy. On desktop, press `H` to hide or show the side panel without shifting the globe or changing the zoom. Choose **Controls** to reopen the panel.
 
-| View             | Try it                                                                                                                                                                                                                                    |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Overview**     | Start with **Classroom Delta**. Choose the **North Pole** camera and switch between Walker Delta and Walker Star. Use **Enter values** for exact parameters.                                                                              |
-| **Laser links**  | [Open a handover](https://valihar.github.io/Walker-Lab/#handover) and step forward twice. The released link is dashed red. The new link turns from gold to mint when it can carry traffic. Change the acquisition delay under **Timing**. |
-| **Flight paths** | Find `P03 S06` in Classroom Delta. Enable **Follow satellite** and set **Orbits ahead** to 2. Watch how Earth’s rotation shifts the yellow ground track west on the second pass.                                                          |
-| **Packet route** | [Open the thesis scenario](https://valihar.github.io/Walker-Lab/#thesis) and choose **Compare**. Pick a route, then use **Inspect all hops** to jump to a relay and see why it chose its next neighbour.                                  |
+| Preview                                                                                                              | Try it                                                                                                                                                                                                                         |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [![Laser handover with the released link in dashed red and the new link in gold](docs/switch.png)](docs/switch.png)  | **Laser links** · [Open a handover](https://valihar.github.io/Walker-Lab/#handover). The old link is dashed red. Step forward twice to see the new link turn from gold to mint. Adjust the acquisition delay under **Timing**. |
+| [![Two orbits of satellite P03 S06 with the yellow ground track over the Pacific](docs/flight.png)](docs/flight.png) | **Flight paths** · In **Classroom Delta**, find `P03 S06` and choose **1 plane**. Enable **Follow satellite** and set **Orbits ahead** to 2. Watch the yellow ground track shift west as Earth rotates.                        |
+| [![Dijkstra route from Munich to Sydney paused at hop 3 of 7](docs/route.png)](docs/route.png)                       | **Packet route** · Start with **Classroom Delta** at time zero. Choose **Route only** and step forward twice. Dijkstra’s Munich–Sydney route is now at hop 3 of 7. Use **Compare** to try another algorithm.                   |
 
-In **Packet route**, **Moving mesh** recalculates routes as satellites move. **Packet** freezes the network at departure for hop-by-hop replay. Filtering planes or selecting **Route only** leaves the routing graph intact. Pause at a hop, inspect **Laser links** and return to **Packet route** to resume. Changing the departure time, constellation or network starts a new route.
+In **Overview**, sliders update the constellation immediately. For exact parameters, choose **Enter values**. You can switch views with an unfinished draft and use **Edit shell** to return to it. Choose **Apply constellation** or **Discard**. Loading a preset resets the scenario.
+
+For hop-by-hop replay, select **Packet** to freeze the network at departure. **Moving mesh** recalculates routes as satellites move. Filtering planes or choosing **Route only** leaves the routing graph intact. Pause at a hop, inspect **Laser links** and return to resume. Changing the departure time, constellation or network starts a new route.
 
 <details>
-<summary>Controls and keyboard shortcuts</summary>
+<summary>Controls, phone layout and keyboard shortcuts</summary>
 
-Drag to rotate, scroll or pinch to zoom, and select a satellite to highlight its plane. Use **Visible layers** to combine overlays. On phones the panel opens between the globe preview and the view toolbar. Tap the globe or the close button to return to the full view.
+Drag to rotate, scroll or pinch to zoom, and select a satellite to highlight its plane. Use **Visible layers** to combine overlays.
+
+On phones, the view toolbar sits below playback. Tap **Controls** to open the panel under the globe preview. Tap the globe or the close button to return to the full view.
+
+<p align="center">
+  <img src="docs/phone.png" width="220" alt="Laser links on a phone with playback above the four views">
+  <img src="docs/phone-controls.png" width="220" alt="Laser settings open below the globe with the view toolbar still available">
+</p>
 
 Tab to the selected view and use the arrow keys to move between tools. Press Enter or Space to select one. When the globe has focus, use the arrows to rotate, hold Shift for larger steps, press `+` or `-` to zoom, or press Home to reset the camera.
 
@@ -43,11 +53,13 @@ Tab to the selected view and use the arrow keys to move between tools. Press Ent
 
 ## Experiment with Geographic Checkpoint Routing
 
-The sending station gives a packet an ordered list of geographic areas. Each satellite chooses a neighbour that can help reach the next area. **Greedy** aims directly at the destination. **Trace** adds intermediate targets.
+In GCR, the sending station gives a packet an ordered list of geographic areas. Each satellite chooses a neighbour that can help reach the next area. **Greedy** aims directly at the destination. **Trace** adds intermediate targets.
 
-How big should a target be? One satellite can clear several overlapping targets at once. A single hop can also skip over a small target and send the packet on a long detour. Try sending a packet from the Technical University of Munich (TUM) to Santiago.
+[Open the thesis scenario](https://valihar.github.io/Walker-Lab/#thesis) to send a packet from the Technical University of Munich (TUM) to Sydney. Step forward one hop to see the packet approach the first of ten checkpoints. Choose **Inspect all hops** to see how each relay ranks its neighbours.
 
-[![The Santiago experiment compares five policies at the same 48 departures. Red bars mark failed deliveries.](docs/sweep.png)](https://valihar.github.io/Walker-Lab/#thesis/santiago)
+How big should a target be? One satellite can clear several overlapping targets at once. A single hop can also skip over a small target and send the packet on a long detour. Try the same policy on a route from TUM to Santiago.
+
+[![GCR over one orbit with departure 8 selected. The 80% policy hits the hop limit and the 150% policy delivers in eight hops.](docs/sweep.png)](https://valihar.github.io/Walker-Lab/#thesis/santiago)
 
 1. [Open the TUM–Santiago experiment](https://valihar.github.io/Walker-Lab/#thesis/santiago). Choose **Next failure** to jump to departure 8 of 48.
 2. Select **Thesis example · 80%**. Use **Inspect all hops** to find where a relay sends the packet farther from the active target. This packet reaches the 64-hop inter-satellite limit.
@@ -65,11 +77,22 @@ With the transit radius set to 80% of the satellite’s ground coverage radius, 
 
 Use **Compare → Compare GCR over one orbit** to test your settings at 48 evenly spaced departures. Each column uses the same network for every policy. Choose a row to replay the selected departure.
 
-[View the policy editor](docs/gcr.png) · [See a packet in flight](docs/trace.png) · [Read the routing review and full results](docs/routing.md)
+<details>
+<summary>See the TUM–Sydney route and its GCR Trace settings</summary>
+
+[![GCR Trace at hop 2 of 14 from TUM to Sydney, with the first checkpoint circled on the globe](docs/trace.png)](https://valihar.github.io/Walker-Lab/#thesis)
+
+[![Configure GCR with ten transit checkpoints, an 80% radius and a 64-hop inter-satellite limit](docs/gcr.png)](https://valihar.github.io/Walker-Lab/#thesis/edit)
+
+</details>
+
+[Read the routing review and full results](docs/routing.md)
 
 ## Live
 
 Open [GPS](https://valihar.github.io/Walker-Lab/#live/gps), [OneWeb](https://valihar.github.io/Walker-Lab/#live/oneweb) or [Starlink](https://valihar.github.io/Walker-Lab/#live/starlink). The catalogue also includes Galileo, GLONASS, BeiDou, Iridium NEXT and space stations. Opening Live pauses Simulation. Return to **Simulation** to continue from the same view and packet position.
+
+[![GPS snapshot in Live with 32 satellites grouped into six estimated orbital planes and one satellite selected](docs/live.png)](https://valihar.github.io/Walker-Lab/#live/gps)
 
 1. Find a satellite by name or NORAD ID. Switch between **All**, **Shell** and **Plane** to isolate its neighbours.
 2. Under **Inferred shells**, choose **Inspect**. Change **Grouping tolerance** and watch how the estimated plane count changes.
@@ -121,7 +144,7 @@ The optional fifth laser connects mutual nearest neighbours in different planes 
 
 Initial assignments start connected. By default, the scheduler updates every 10 seconds and a new cross-plane assignment takes 2 seconds to acquire. An acquiring laser cannot forward packets. Range, Earth obstruction, the latitude cutoff and direction constraints can also remove links between updates. Rewinding reconstructs the schedule.
 
-![A laser terminal releasing one peer and acquiring another](docs/switch.png)
+[Replay the fifth-laser handover](https://valihar.github.io/Walker-Lab/#handover) and watch the **Handovers** panel count down the acquisition time.
 
 </details>
 
